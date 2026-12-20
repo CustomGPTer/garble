@@ -2,7 +2,7 @@
 
 <h1 align="center">Garble</h1>
 
-<p align="center"><b>Private messages through any app, readable only by the phones you've paired.</b><br>A free Android app. No adverts, no tracking, no internet access.</p>
+<p align="center"><b>Private messages through any app, readable only by the phones you've paired.</b><br>A free, open-source Android app. No adverts, no tracking, no internet access.</p>
 
 <p align="center"><a href="https://torusapps.com/garble/"><b>Download Garble APK</b></a> &nbsp;·&nbsp; <a href="https://torusapps.com/apps/">All Torus apps</a> &nbsp;·&nbsp; <a href="https://torusapps.com/garble/privacy/">Privacy policy</a></p>
 
@@ -39,6 +39,23 @@ Garble turns your message into garble that only the people you have paired with 
 - **Fingerprint unlock** (Android 11 and later), **auto-lock**, and **decoy and wipe PINs**.
 - **Clipboard clearing** after 30 seconds, **screenshot blocking**, and **encrypted backups**.
 
+## Open source
+
+Garble's full source code is here, so anyone can check how it keeps messages private. It is licensed under the GNU General Public License v3.0 only, with additional terms under section 7 (see [LICENSE](LICENSE) and [NOTICE](NOTICE)):
+
+- Every copy or modified version must keep the credit "Based on Garble by Jonathan Jackson – torusapps.com" visible in its About screen.
+- Modified versions must be marked as changed and use a different name and icon.
+
+Found a security problem? See [SECURITY.md](SECURITY.md).
+
+### Building it
+
+1. Install JDK 17 or newer and the Android SDK (platform 35, build-tools 35.0.0).
+2. Create `local.properties` with `sdk.dir=/path/to/Android/sdk`.
+3. Run `./gradlew testDebugUnitTest` for the tests (including published test vectors for X25519 and XChaCha20-Poly1305), and `./gradlew assembleDebug` to build.
+
+Release APKs are signed with Jonathan Jackson's key (certificate SHA-256 `95:D0:04:FC:97:EA:FF:C6:5B:A9:D5:1F:2B:59:8B:A8:5F:EC:FC:07:E0:B4:0F:BD:A1:95:B7:62:8D:6A:1C:73`), so only official builds install over the official app.
+
 ## Download the Garble APK
 
 - **Official download:** [torusapps.com/garble](https://torusapps.com/garble/), with the app's screens, release notes and privacy X-ray.
@@ -48,9 +65,9 @@ Garble turns your message into garble that only the people you have paired with 
 
 ## Privacy
 
-| Adverts | Trackers | Internet access |
-| :---: | :---: | :---: |
-| None | None | No |
+| Adverts | Trackers | Internet access | Source code |
+| :---: | :---: | :---: | :---: |
+| None | None | No | Open (GPL-3.0) |
 
 Full details: [privacy policy](https://torusapps.com/garble/privacy/) and [terms of use](https://torusapps.com/garble/terms/).
 

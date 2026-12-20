@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Garble – Copyright (C) 2026 Jonathan Jackson – torusapps.com
+// Forks must keep the torusapps.com credit. See NOTICE.
+
+// Build-machine only: use Google's copy of Maven Central first (Maven Central rate-limits this machine).
+def mirror = "https://maven-central.storage-download.googleapis.com/maven2/"
+settingsEvaluated { s ->
+    def a = s.pluginManagement.repositories.maven { name = "gcsMirrorPlugins"; url = mirror }
+    s.pluginManagement.repositories.remove(a); s.pluginManagement.repositories.add(0, a)
+    def b = s.dependencyResolutionManagement.repositories.maven { name = "gcsMirror"; url = mirror }
+    s.dependencyResolutionManagement.repositories.remove(b); s.dependencyResolutionManagement.repositories.add(0, b)
+}

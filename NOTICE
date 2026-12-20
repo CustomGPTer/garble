@@ -1,0 +1,28 @@
+Garble
+Copyright (C) 2026 Jonathan Jackson – torusapps.com
+
+Garble is free software: you can redistribute it and/or modify it under the
+terms of the GNU General Public License, version 3 only (GPL-3.0-only), as
+published by the Free Software Foundation. See LICENSE. It is distributed
+WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE.
+
+Additional terms under GPL-3.0 section 7
+-----------------------------------------
+1. Attribution (7b). Every copy or modified version must keep this credit
+   visible to users in the app's About or legal notices screen:
+   "Based on Garble by Jonathan Jackson – torusapps.com"
+2. Modified versions (7c). Must be clearly marked as changed and must not
+   claim to be the original.
+3. Names and logos (7e). No rights are granted to the Torus name, the Garble
+   name or any Torus or Garble logo. Modified versions must use a different
+   name and icon.
+
+Third-party parts
+-----------------
+- Manrope font – SIL Open Font License 1.1 (third_party/Manrope-OFL.txt)
+- JetBrains Mono font – SIL Open Font License 1.1 (third_party/JetBrainsMono-OFL.txt)
+- BIP39 English word list, as packaged by python-mnemonic – MIT
+  (third_party/bip39-wordlist-MIT.txt)
+- AndroidX, Jetpack Compose, CameraX and Kotlin – Apache License 2.0
+- ZXing core – Apache License 2.0
