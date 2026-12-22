@@ -84,6 +84,9 @@ import androidx.compose.material.icons.rounded.Tune
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import uk.jj.garble.ui.chat.ChatScreen
+import uk.jj.garble.ui.chat.expiryClock
+import uk.jj.garble.ui.chat.readAttachment
+import uk.jj.garble.ui.chat.rememberFileSaver
 import uk.jj.garble.ui.chat.DecryptedCard
 import uk.jj.garble.ui.chat.GarbleResult
 import uk.jj.garble.ui.chat.MessageField
@@ -158,6 +161,7 @@ fun MainScreen(tab: Tab, onTab: (Tab) -> Unit, onLockNow: () -> Unit, onErased: 
     val requested by AppBus.openChat.collectAsState()
     LaunchedEffect(requested) { requested?.let { id -> if (Peer.find(id) != null) overlay = Overlay.Chat(id); AppBus.openChat.value = null } }
     val clip by AppBus.clipboardGarble.collectAsState()
+    var retryClip by remember { mutableStateOf<String?>(null) }
     var clipResult by remember { mutableStateOf<Decrypted?>(null) }
 
     Box(Modifier.fillMaxSize()) {
@@ -189,7 +193,7 @@ fun MainScreen(tab: Tab, onTab: (Tab) -> Unit, onLockNow: () -> Unit, onErased: 
                         }
                     }
                 }
-                ClipBanner(clip != null, onOpen = { clip?.let { clipResult = runCatching { Messenger.receive(it) }.getOrElse { Decrypted.Damaged } }; AppBus.clipboardGarble.value = null }, onDismiss = { AppBus.clipboardGarble.value = null })
+                ClipBanner(clip != null, onOpen = { clip?.let { retryClip = it; clipResult = runCatching { Messenger.receive(it) }.getOrElse { Decrypted.Damaged } }; AppBus.clipboardGarble.value = null }, onDismiss = { AppBus.clipboardGarble.value = null })
             }
         }
     }
@@ -198,7 +202,12 @@ fun MainScreen(tab: Tab, onTab: (Tab) -> Unit, onLockNow: () -> Unit, onErased: 
     clipResult?.let { r ->
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { clipResult = null }, containerColor = P.surfaceStrong,
-            text = { DecryptedCard(r, onOpenChat = { c -> clipResult = null; overlay = Overlay.Chat(c.threadId) }) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    DecryptedCard(r, onOpenChat = { c -> clipResult = null; overlay = Overlay.Chat(c.threadId) },
+                        retry = { retryClip?.let { clipResult = runCatching { Messenger.receive(it) }.getOrDefault(Decrypted.StorageError) } })
+                }
+            },
             confirmButton = { androidx.compose.material3.TextButton(onClick = { clipResult = null }) { Text("Close", color = P.teal) } },
         )
     }
@@ -278,7 +287,11 @@ fun ChatsTab(onPair: () -> Unit, onOpen: (Peer) -> Unit) = TabPage {
         }
     } else {
         Spacer(Modifier.height(12.dp))
-        val withLast = remember(peers, tick) { peers.map { it to Chats.last(it.threadId) } }
+        val previewExpiry = remember(peers, tick) {
+            peers.mapNotNull { Chats.last(it.threadId)?.expiresAt }.filter { it > 0 }.minOrNull() ?: 0L
+        }
+        val current = expiryClock(previewExpiry)
+        val withLast = remember(peers, tick, current) { peers.map { it to Chats.last(it.threadId) } }
         withLast.sortedByDescending { (_, m) -> m?.at ?: 0L }.forEach { (c, m) ->
             PeerRow(c, m?.let { (if (it.outgoing) "You: " else if (it.sender.isNotBlank()) it.sender + ": " else "") + (if (it.fileName.isNotEmpty()) "📎 " + it.fileName else it.text.replace('\n', ' ')) + "  ·  " + timeOf(it.at) }
                 ?: if (c.practice) "Tap to practise" else "No messages yet. Say hello") { onOpen(c) }
@@ -327,6 +340,7 @@ fun EncryptTab(onPair: () -> Unit, onOpen: (Peer) -> Unit, note: (String) -> Uni
     var to by rememberSaveable { mutableStateOf<String?>(null) }
     var text by rememberSaveable { mutableStateOf("") }
     var made by remember { mutableStateOf<String?>(null) }
+    var madeUntil by remember { mutableStateOf(0L) }
     ScreenTitle("Encrypt", "Turn a message into garble")
     if (contacts.isEmpty()) {
         Spacer(Modifier.height(16.dp))
@@ -369,11 +383,12 @@ fun EncryptTab(onPair: () -> Unit, onOpen: (Peer) -> Unit, note: (String) -> Uni
     if (showOptions) { OptionsPanel(options) { options = it }; Spacer(Modifier.height(10.dp)) }
     PrimaryButton("Encrypt for ${target?.let { if (it.isGroup) it.name else it.name.substringBefore(' ') } ?: ""}", icon = Icons.Rounded.Lock, enabled = text.isNotBlank() && target != null) {
         val t = target ?: return@PrimaryButton
-        runCatching { Messenger.send(t.threadId, text.trim(), options.expiresInSec, options.readOnce, options.style) }.onSuccess { made = it; text = ""; Clip.copyGarble(context, it); note("Encrypted and copied. Paste it into any app.") }.onFailure { note(it.message ?: "Couldn't encrypt.") }
+        val until = options.deadline()
+        runCatching { Messenger.send(t.threadId, text.trim(), options.expiresInSec, options.readOnce, options.style) }.onSuccess { made = it; madeUntil = until; text = ""; Clip.copyGarble(context, it); note("Encrypted and copied. Paste it into any app.") }.onFailure { note(it.message ?: "Couldn't encrypt.") }
     }
     made?.let { g -> target?.let { t ->
         Spacer(Modifier.height(16.dp))
-        GarbleResult(g, t, onCopied = { note("Garble copied.") }) {
+        GarbleResult(g, t, expiresAt = madeUntil, onCopied = { note("Garble copied.") }) {
             androidx.compose.material3.TextButton(onClick = { onOpen(t) }, modifier = Modifier.fillMaxWidth()) { Text("Open the chat", color = p.teal, style = MaterialTheme.typography.labelLarge) }
         }
     } }
@@ -387,21 +402,28 @@ fun DecryptTab(onOpen: (Peer) -> Unit, note: (String) -> Unit) = TabPage {
     val scope = rememberCoroutineScope()
     var text by rememberSaveable { mutableStateOf("") }
     var result by remember { mutableStateOf<Decrypted?>(null) }
-    var toSave by remember { mutableStateOf<Decrypted.FileRead?>(null) }
-    val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
-        uk.jj.garble.security.PickerHold.end()
-        val f = toSave; toSave = null
-        if (uri != null && f != null) runCatching { context.contentResolver.openOutputStream(uri)!!.use { o -> f.file.inputStream().use { it.copyTo(o) } } }
-            .onSuccess { note("Saved.") }.onFailure { note("Couldn't save the file.") }
+    val saveFile = rememberFileSaver(note)
+    var retry by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var opening by remember { mutableStateOf(false) }
+    fun openFile(uri: android.net.Uri) {
+        if (opening) return
+        opening = true
+        scope.launch {
+            result = readAttachment(context, uri)
+            retry = if (result == Decrypted.StorageError) ({ openFile(uri) }) else null
+            opening = false
+        }
     }
     val opener = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uk.jj.garble.security.PickerHold.end()
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            result = withContext(Dispatchers.IO) { runCatching { context.contentResolver.openInputStream(uri)!!.buffered().use { Messenger.receiveFile(it, workDir(context, "in")) } }.getOrElse { Decrypted.Damaged } }
-        }
+        if (uri != null) openFile(uri)
     }
-    fun go(t: String) { result = runCatching { Messenger.receive(t) }.getOrElse { Decrypted.Damaged } ; if (result is Decrypted.Read) text = "" }
+    fun go(t: String) {
+        if (opening) return
+        result = runCatching { Messenger.receive(t) }.getOrElse { Decrypted.Damaged }
+        if (result is Decrypted.Read) text = ""
+        retry = if (result == Decrypted.StorageError) ({ go(t) }) else null
+    }
     ScreenTitle("Decrypt", "Read garble from any app")
     Spacer(Modifier.height(14.dp))
     PrimaryButton("Paste and decrypt", icon = Icons.Rounded.ContentPasteGo) {
@@ -412,8 +434,8 @@ fun DecryptTab(onOpen: (Peer) -> Unit, note: (String) -> Unit) = TabPage {
     MessageField(text, { text = it; result = null }, "…or paste garble here", minLines = 3, mono = true)
     if (text.isNotBlank()) { Spacer(Modifier.height(10.dp)); SecondaryButton("Decrypt", icon = Icons.Rounded.LockOpen) { go(text) } }
     Spacer(Modifier.height(10.dp))
-    SecondaryButton("Open a .garble file", icon = Icons.Rounded.FileOpen) { uk.jj.garble.security.PickerHold.start(); opener.launch(arrayOf("*/*")) }
-    result?.let { Spacer(Modifier.height(16.dp)); DecryptedCard(it, onOpenChat = onOpen, onCopy = { t -> Clip.copySecret(context, t); note("Copied. The clipboard clears in 30 seconds.") }, onSave = { f -> toSave = f; uk.jj.garble.security.PickerHold.start(); saver.launch(f.message.fileName) }) }
+    SecondaryButton(if (opening) "Opening file…" else "Open a .garble file", icon = Icons.Rounded.FileOpen, enabled = !opening) { uk.jj.garble.security.PickerHold.start(); opener.launch(arrayOf("*/*")) }
+    result?.let { Spacer(Modifier.height(16.dp)); DecryptedCard(it, onOpenChat = onOpen, onCopy = { t -> Clip.copySecret(context, t); note("Copied. Garble will try to clear this copy in 30 seconds.") }, onSave = saveFile, retry = retry) }
     Spacer(Modifier.height(26.dp))
     Text("OTHER WAYS", style = MaterialTheme.typography.labelSmall, color = P.faint)
     Spacer(Modifier.height(10.dp))

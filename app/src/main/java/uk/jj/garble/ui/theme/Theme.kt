@@ -73,7 +73,7 @@ val DarkPalette = Palette(
     dark = true,
     bg = Color(0xFF070B14), bgDeep = Color(0xFF04070D),
     surface = Color(0x0FFFFFFF), surfaceStrong = Color(0xFF111A2B), border = Color(0x1AFFFFFF),
-    text = Color(0xFFEAF2FF), muted = Color(0xFF8D9DB6), faint = Color(0xFF55647C),
+    text = Color(0xFFEAF2FF), muted = Color(0xFF8D9DB6), faint = Color(0xFFA4B6D0),
     teal = Color(0xFF1DE9C8), cyan = Color(0xFF13B8E6), violet = Color(0xFF8B6CFF), onAccent = Color(0xFF03141A),
     danger = Color(0xFFFF5C7A), warn = Color(0xFFFFB547), success = Color(0xFF36E39A),
     glowA = Color(0x331DE9C8), glowB = Color(0x2A8B6CFF), bar = Color(0xFF0B1120),
@@ -86,9 +86,9 @@ val LightPalette = Palette(
     dark = false,
     bg = Color(0xFFF3F6FB), bgDeep = Color(0xFFE8EEF7),
     surface = Color(0xCCFFFFFF), surfaceStrong = Color(0xFFFFFFFF), border = Color(0x1A0B1426),
-    text = Color(0xFF0B1426), muted = Color(0xFF55657E), faint = Color(0xFF8C9AB0),
-    teal = Color(0xFF0AA593), cyan = Color(0xFF0A8FC2), violet = Color(0xFF6A4CF0), onAccent = Color.White,
-    danger = Color(0xFFE0344F), warn = Color(0xFFD98A00), success = Color(0xFF13A66A),
+    text = Color(0xFF0B1426), muted = Color(0xFF55657E), faint = Color(0xFF495D73),
+    teal = Color(0xFF006B60), cyan = Color(0xFF00608C), violet = Color(0xFF6A4CF0), onAccent = Color.White,
+    danger = Color(0xFFE0344F), warn = Color(0xFF965400), success = Color(0xFF057549),
     glowA = Color(0x261DE9C8), glowB = Color(0x1C8B6CFF), bar = Color(0xFFFFFFFF),
 )
 

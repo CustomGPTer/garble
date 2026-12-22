@@ -131,18 +131,61 @@ fun SettingsScreen(onLockNow: () -> Unit, onErased: (String) -> Unit, onThemeCha
     var backupBytes by remember { mutableStateOf<ByteArray?>(null) }
     var restoreBytes by remember { mutableStateOf<ByteArray?>(null) }
     val scope = rememberCoroutineScope()
+    var transfer by remember { mutableStateOf<String?>(null) }
     val saveBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         uk.jj.garble.security.PickerHold.end()
-        val b = backupBytes; backupBytes = null
-        if (uri != null && b != null) runCatching { context.contentResolver.openOutputStream(uri)!!.use { it.write(b) } }.onSuccess { notice = "Backup saved. Keep the file and its password safe: together they open everything." }.onFailure { notice = "Couldn't save the backup." }
+        val bytes = backupBytes
+        if (uri != null && bytes != null) {
+            transfer = "Saving backup…"
+            scope.launch {
+                val saved = withContext(Dispatchers.IO) {
+                    runCatching {
+                        checkNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { output ->
+                            bytes.inputStream().use { it.copyTo(output, 65536) }
+                        }
+                    }.isSuccess
+                }
+                transfer = null
+                if (saved) {
+                    backupBytes = null
+                    notice = "Backup saved. Keep the file and its password safe. Together they open everything."
+                } else notice = "Couldn't save the backup. Check storage and tap Retry saving backup."
+            }
+        } else if (uri != null) notice = "Save interrupted. Create the backup again."
     }
-    androidx.compose.runtime.LaunchedEffect(backupBytes) {
-        if (backupBytes != null) uk.jj.garble.security.PickerHold.start()
-        if (backupBytes != null) saveBackup.launch("Garble backup " + java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.UK).format(java.util.Date()) + Backup.EXTENSION)
+    fun launchSave() {
+        uk.jj.garble.security.PickerHold.start()
+        runCatching {
+            saveBackup.launch("Garble backup " + java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.UK).format(java.util.Date()) + Backup.EXTENSION)
+        }.onFailure { uk.jj.garble.security.PickerHold.end(); notice = "Couldn't open the picker. Tap Retry saving backup." }
     }
+    androidx.compose.runtime.LaunchedEffect(backupBytes) { if (backupBytes != null) launchSave() }
     val openBackup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uk.jj.garble.security.PickerHold.end()
-        if (uri != null) runCatching { context.contentResolver.openInputStream(uri)!!.use { it.readBytes() } }.onSuccess { restoreBytes = it; dialog = "restore" }.onFailure { notice = "Couldn't read that file." }
+        if (uri != null) {
+            transfer = "Reading backup…"
+            scope.launch {
+                val read = withContext(Dispatchers.IO) {
+                    runCatching {
+                        checkNotNull(context.contentResolver.openInputStream(uri)).use { input ->
+                            val bytes = java.io.ByteArrayOutputStream()
+                            val buffer = ByteArray(65536)
+                            val limit = minOf(Runtime.getRuntime().maxMemory(), Int.MAX_VALUE.toLong())
+                            while (true) {
+                                val n = input.read(buffer)
+                                if (n < 0) break
+                                require(bytes.size().toLong() + n <= limit) { "This backup is too large for the available memory." }
+                                bytes.write(buffer, 0, n)
+                            }
+                            bytes.toByteArray()
+                        }
+                    }
+                }
+                transfer = null
+                read.onSuccess { restoreBytes = it; dialog = "restore" }
+                    .onFailure { notice = (it as? IllegalArgumentException)?.message ?: "Couldn't read the backup. Check access and try again." }
+            }
+        }
     }
 
     fun open(url: String) { try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: ActivityNotFoundException) { notice = "No browser is available." } }
@@ -212,10 +255,21 @@ fun SettingsScreen(onLockNow: () -> Unit, onErased: (String) -> Unit, onThemeCha
             }
 
             SectionLabel("Backup")
+            transfer?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+            if (backupBytes != null && transfer == null) {
+                TextButton(onClick = { launchSave() }) { Text("Retry saving backup") }
+                TextButton(onClick = { backupBytes = null }) { Text("Discard unsaved backup") }
+            }
             GlassCard(Modifier.fillMaxWidth(), padding = 6.dp) {
-                SettingRow(Icons.Rounded.Backup, "Create encrypted backup", "Contacts, keys, groups and chats, locked with its own password", onClick = { dialog = "backup" })
+                SettingRow(Icons.Rounded.Backup, "Create encrypted backup", "Contacts, keys, groups and chats, locked with its own password", enabled = transfer == null && backupBytes == null, onClick = { dialog = "backup" })
                 Hairline()
-                SettingRow(Icons.Rounded.Restore, "Restore a backup", "Adds a backup's contacts and chats to this phone", onClick = { uk.jj.garble.security.PickerHold.start(); openBackup.launch(arrayOf("*/*")) })
+                SettingRow(Icons.Rounded.Restore, "Restore a backup", "Adds a backup's contacts and chats to this phone", enabled = transfer == null, onClick = {
+                    uk.jj.garble.security.PickerHold.start()
+                    runCatching { openBackup.launch(arrayOf("*/*")) }.onFailure {
+                        uk.jj.garble.security.PickerHold.end()
+                        notice = "Couldn't open the file picker. Try again."
+                    }
+                })
             }
 
             SectionLabel("Appearance")
@@ -292,19 +346,25 @@ fun SettingsScreen(onLockNow: () -> Unit, onErased: (String) -> Unit, onThemeCha
         ) { runCatching { Garble.vault.guard().setErase(true) }; eraseTen = true; dialog = null }
         "erase" -> EraseDialog(onDismiss = { dialog = null }, onErased = onErased)
         "decoy" -> PinDialog("Set a decoy PIN", "Type this instead of your master password and Garble opens empty, as if nothing's in it. At least 4 characters, different from your master password. Quick unlock always opens your real Garble, so turn it off if you might be forced to unlock.", onDismiss = { dialog = null }) { pin ->
-            when {
-                Garble.real.matchesPassword(pin.copyOf()) -> "That's your master password. Choose something different."
-                Duress.matchesWipe(context, pin.copyOf()) -> "That's your wipe PIN. Choose something different."
-                else -> { Garble.decoy.create(pin.copyOf()); Garble.decoy.lock(); refresh++; null }
+            check(!Garble.decoy.isSetUp) { "Decoy already set up." }
+            Garble.resetDecoy()
+            Garble.decoy.create(pin.copyOf())
+            Garble.decoy.lock()
+            refresh++
+            null
+        }
+        "decoyOff" -> ConfirmDialog("Turn off the decoy PIN?", "The empty decoy Garble and anything in it are deleted.", "Turn off", onDismiss = { dialog = null }) {
+            dialog = null
+            scope.launch {
+                val removed = withContext(Dispatchers.IO) { runCatching { Garble.resetDecoy() } }
+                removed.onFailure { notice = it.message ?: "Could not remove decoy. Try again." }
+                refresh++
             }
         }
-        "decoyOff" -> ConfirmDialog("Turn off the decoy PIN?", "The empty decoy Garble and anything in it are deleted.", "Turn off", onDismiss = { dialog = null }) { Garble.decoy.erase(); refresh++; dialog = null }
         "wipe" -> PinDialog("Set a wipe PIN", "Typing this at the lock screen erases Garble completely: contacts, keys and messages. At least 4 characters, different from your master password and decoy PIN.", onDismiss = { dialog = null }) { pin ->
-            when {
-                Garble.real.matchesPassword(pin.copyOf()) -> "That's your master password. Choose something different."
-                Garble.decoy.wouldOpen(pin.copyOf()) -> "That's your decoy PIN. Choose something different."
-                else -> { Duress.setWipe(context, pin.copyOf()); refresh++; null }
-            }
+            Duress.setWipe(context, pin.copyOf())
+            refresh++
+            null
         }
         "wipeOff" -> ConfirmDialog("Turn off the wipe PIN?", "Typing it will no longer erase anything.", "Turn off", onDismiss = { dialog = null }) { Duress.clearWipe(context); refresh++; dialog = null }
         "backup" -> PinDialog("Backup password", "The backup is locked with this password (at least 8 characters). Without it the backup can't be opened, by anyone.", min = 8, button = "Create backup", onDismiss = { dialog = null }) { pw ->
@@ -316,14 +376,19 @@ fun SettingsScreen(onLockNow: () -> Unit, onErased: (String) -> Unit, onThemeCha
             val bytes = restoreBytes ?: return@PinDialog "No backup selected."
             val c = try { Backup.read(bytes, pw.copyOf()) } catch (e: Exception) { return@PinDialog e.message ?: "Couldn't open that backup." }
             var added = 0
+            var practiceReset = false
             val recovering = ContactBook.unreadable || GroupBook.unreadable || Chats.unreadable
             if (recovering) { ContactBook.recover(Garble.store); GroupBook.recover(Garble.store); Chats.recover(Garble.store) }
             c.contacts.forEach { k -> if (ContactBook.get(k.id) == null) { ContactBook.add(Backup.skipAhead(k)); added++ } }
             c.groups.forEach { g -> if (GroupBook.get(g.id) == null) { GroupBook.add(g); added++ } }
             Chats.restore(c.chats, replaceUnreadable = recovering)
+            c.contacts.filter { it.id.startsWith(uk.jj.garble.data.Peer.PRACTICE) }.forEach { contact ->
+                if (uk.jj.garble.data.Messenger.ensurePractice(Garble.store, contact.id)) practiceReset = true
+            }
             if (MyName.get().isBlank() && c.myName.isNotBlank()) runCatching { MyName.set(c.myName) }
             restoreBytes = null
-            notice = "Restored $added contacts and groups, and their chats."
+            notice = "Restored $added contacts and groups, and their chats." +
+                if (practiceReset) " Practice chat has a fresh local partner. Your saved conversation is still available." else ""
             null
         }
     }
@@ -340,6 +405,15 @@ fun PinDialog(title: String, body: String, min: Int = 4, confirm: Boolean = true
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val ok = a.length >= min && (!confirm || a == b) && !busy
+    fun submit() {
+        if (!ok || busy) return
+        busy = true; val chars = a.toCharArray()
+        scope.launch {
+            val r = withContext(Dispatchers.Default) { runCatching { onSubmit(chars) }.getOrElse { it.message ?: "Something went wrong." } }
+            busy = false; chars.fill('\u0000')
+            if (r == null) onDismiss() else error = r
+        }
+    }
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() }, containerColor = p.surfaceStrong,
         title = { Text(title, style = MaterialTheme.typography.titleLarge) },
@@ -347,20 +421,13 @@ fun PinDialog(title: String, body: String, min: Int = 4, confirm: Boolean = true
             Column {
                 Text(body, style = MaterialTheme.typography.bodySmall)
                 Spacer(Modifier.height(12.dp))
-                PasswordField(a, { a = it; error = null }, if (min >= 8) "Password" else "PIN or password", imeAction = if (confirm) ImeAction.Next else ImeAction.Done, enabled = !busy)
-                if (confirm) { Spacer(Modifier.height(10.dp)); PasswordField(b, { b = it; error = null }, "Type it again", enabled = !busy, isError = b.isNotEmpty() && b != a) }
+                PasswordField(a, { a = it; error = null }, if (min >= 8) "Password" else "PIN or password", imeAction = if (confirm) ImeAction.Next else ImeAction.Done, onAction = if (confirm) null else ({ submit() }), enabled = !busy)
+                if (confirm) { Spacer(Modifier.height(10.dp)); PasswordField(b, { b = it; error = null }, "Type it again", onAction = { submit() }, enabled = !busy, isError = b.isNotEmpty() && b != a) }
                 if (error != null) Text(error!!, color = p.danger, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
             }
         },
         confirmButton = {
-            TextButton(enabled = ok, onClick = {
-                busy = true; val chars = a.toCharArray()
-                scope.launch {
-                    val r = withContext(Dispatchers.Default) { runCatching { onSubmit(chars) }.getOrElse { it.message ?: "Something went wrong." } }
-                    busy = false; chars.fill('\u0000')
-                    if (r == null) onDismiss() else error = r
-                }
-            }) { Text(if (busy) "Working…" else button, color = if (ok) p.teal else p.faint, style = MaterialTheme.typography.labelLarge) }
+            TextButton(enabled = ok, onClick = { submit() }) { Text(if (busy) "Working…" else button, color = if (ok) p.teal else p.faint, style = MaterialTheme.typography.labelLarge) }
         },
         dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("Cancel", color = p.muted, style = MaterialTheme.typography.labelLarge) } },
     )
@@ -412,6 +479,16 @@ private fun ChangePasswordDialog(onDismiss: () -> Unit, onDone: () -> Unit, onEr
     val scope = rememberCoroutineScope()
     val strength = remember(new) { PasswordStrength.check(new) }
     val ok = old.isNotEmpty() && new.length >= Vault.MIN_PASSWORD && strength.score >= 1 && new == confirm && !busy
+    fun submit() {
+        if (!ok || busy) return
+        busy = true; error = null
+        val o = old.toCharArray(); val n = new.toCharArray()
+        scope.launch {
+            val r = withContext(Dispatchers.Default) { runCatching { Garble.vault.changePassword(o, n) { Garble.eraseEverything(context) } } }
+            busy = false
+            r.onSuccess { onDone() }.onFailure { e -> if (e is WrongTryGuard.Erased) onErased(e.message ?: "Garble was erased.") else error = e.message ?: "Couldn't change the password." }
+        }
+    }
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() }, containerColor = p.surfaceStrong,
         title = { Text("Change master password", style = MaterialTheme.typography.titleLarge) },
@@ -423,20 +500,12 @@ private fun ChangePasswordDialog(onDismiss: () -> Unit, onDone: () -> Unit, onEr
                 Spacer(Modifier.height(8.dp))
                 StrengthMeter(if (new.isEmpty()) -1 else strength.score, if (new.isEmpty()) "At least ${Vault.MIN_PASSWORD} characters" else strength.label, if (new.length >= Vault.MIN_PASSWORD) strength.crackTime else "")
                 Spacer(Modifier.height(10.dp))
-                PasswordField(confirm, { confirm = it; error = null }, "Type the new one again", enabled = !busy, isError = confirm.isNotEmpty() && confirm != new)
+                PasswordField(confirm, { confirm = it; error = null }, "Type the new one again", onAction = { submit() }, enabled = !busy, isError = confirm.isNotEmpty() && confirm != new)
                 if (error != null) Text(error!!, color = p.danger, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
             }
         },
         confirmButton = {
-            TextButton(enabled = ok, onClick = {
-                busy = true; error = null
-                val o = old.toCharArray(); val n = new.toCharArray()
-                scope.launch {
-                    val r = withContext(Dispatchers.Default) { runCatching { Garble.vault.changePassword(o, n) { Garble.eraseEverything(context) } } }
-                    busy = false
-                    r.onSuccess { onDone() }.onFailure { e -> if (e is WrongTryGuard.Erased) onErased(e.message ?: "Garble was erased.") else error = e.message ?: "Couldn't change the password." }
-                }
-            }) { Text(if (busy) "Changing…" else "Change", color = if (ok) p.teal else p.faint, style = MaterialTheme.typography.labelLarge) }
+            TextButton(enabled = ok, onClick = { submit() }) { Text(if (busy) "Changing…" else "Change", color = if (ok) p.teal else p.faint, style = MaterialTheme.typography.labelLarge) }
         },
         dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("Cancel", color = p.muted, style = MaterialTheme.typography.labelLarge) } },
     )
@@ -450,6 +519,16 @@ private fun EraseDialog(onDismiss: () -> Unit, onErased: (String) -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    fun submit() {
+        if (!(pw.isNotEmpty() && !busy)) return
+        busy = true; val chars = pw.toCharArray()
+        scope.launch {
+            val r = withContext(Dispatchers.Default) { runCatching { Garble.vault.verify(chars) { Garble.eraseEverything(context) } } }
+            busy = false
+            r.onSuccess { Garble.eraseEverything(context); onErased("Garble was erased. Create a new master password to start again.") }
+                .onFailure { e -> if (e is WrongTryGuard.Erased) onErased(e.message ?: "Garble was erased.") else error = e.message ?: "Incorrect password." }
+        }
+    }
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() }, containerColor = p.surfaceStrong,
         icon = { Icon(Icons.Rounded.DeleteForever, null, tint = p.danger, modifier = Modifier.size(32.dp)) },
@@ -458,20 +537,12 @@ private fun EraseDialog(onDismiss: () -> Unit, onErased: (String) -> Unit) {
             Column {
                 Text("All contacts, keys, messages and settings are wiped from this phone. Anything sent to you before can't be read again. This can't be undone.", style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.height(14.dp))
-                PasswordField(pw, { pw = it; error = null }, "Master password to confirm", enabled = !busy)
+                PasswordField(pw, { pw = it; error = null }, "Master password to confirm", onAction = { submit() }, enabled = !busy)
                 if (error != null) Text(error!!, color = p.danger, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
             }
         },
         confirmButton = {
-            TextButton(enabled = pw.isNotEmpty() && !busy, onClick = {
-                busy = true; val chars = pw.toCharArray()
-                scope.launch {
-                    val r = withContext(Dispatchers.Default) { runCatching { Garble.vault.verify(chars) { Garble.eraseEverything(context) } } }
-                    busy = false
-                    r.onSuccess { Garble.eraseEverything(context); onErased("Garble was erased. Create a new master password to start again.") }
-                        .onFailure { e -> if (e is WrongTryGuard.Erased) onErased(e.message ?: "Garble was erased.") else error = e.message ?: "Incorrect password." }
-                }
-            }) { Text(if (busy) "Erasing…" else "Erase", color = p.danger, style = MaterialTheme.typography.labelLarge) }
+            TextButton(enabled = pw.isNotEmpty() && !busy, onClick = { submit() }) { Text(if (busy) "Erasing…" else "Erase", color = p.danger, style = MaterialTheme.typography.labelLarge) }
         },
         dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("Cancel", color = p.muted, style = MaterialTheme.typography.labelLarge) } },
     )

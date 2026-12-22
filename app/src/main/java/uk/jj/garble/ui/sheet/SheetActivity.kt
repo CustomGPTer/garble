@@ -82,7 +82,9 @@ import uk.jj.garble.ui.chat.OptionsPanel
 import uk.jj.garble.ui.chat.SendOptions
 import uk.jj.garble.ui.chat.summary
 import uk.jj.garble.ui.chat.describe
-import uk.jj.garble.ui.chat.workDir
+import uk.jj.garble.ui.chat.outputFile
+import uk.jj.garble.ui.chat.readAttachment
+import uk.jj.garble.ui.chat.rememberFileSaver
 import uk.jj.garble.ui.chat.sizeOf
 import uk.jj.garble.ui.chat.shareFile
 import uk.jj.garble.crypto.FileCodec
@@ -169,10 +171,11 @@ fun SheetContent(text: String, replaceable: Boolean, onReplace: (String) -> Unit
 @Composable
 private fun DecryptPart(text: String, onOpenChat: (String) -> Unit, onClose: () -> Unit) {
     val context = LocalContext.current
-    val result = remember { runCatching { Messenger.receive(text) }.getOrElse { Decrypted.Damaged } }
+    var tries by remember(text) { mutableStateOf(0) }
+    val result = remember(text, tries) { runCatching { Messenger.receive(text) }.getOrElse { Decrypted.Damaged } }
     var copied by remember { mutableStateOf(false) }
-    DecryptedCard(result, onOpenChat = { onOpenChat(it.threadId) }, onCopy = { t -> Clip.copySecret(context, t); copied = true })
-    if (copied) Text("Copied. The clipboard clears in 30 seconds.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+    DecryptedCard(result, onOpenChat = { onOpenChat(it.threadId) }, onCopy = { t -> Clip.copySecret(context, t); copied = true }, retry = { tries++ })
+    if (copied) Text("Copied. Garble will try to clear this copy in 30 seconds.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
     Spacer(Modifier.height(12.dp))
     SecondaryButton("Done", onClick = onClose)
 }
@@ -185,6 +188,7 @@ private fun EncryptPart(text: String, replaceable: Boolean, onReplace: (String) 
     val peers = remember(cs, gs) { Peer.all().sortedWith(compareBy({ it.isGroup }, { it.name.lowercase() })) }
     var to by remember { mutableStateOf(peers.firstOrNull()?.threadId) }
     var made by remember { mutableStateOf<String?>(null) }
+    var madeUntil by remember { mutableStateOf(0L) }
     var error by remember { mutableStateOf<String?>(null) }
     var options by remember { mutableStateOf(SendOptions(style = Garble.prefs.style)) }
     var showOptions by remember { mutableStateOf(false) }
@@ -194,7 +198,7 @@ private fun EncryptPart(text: String, replaceable: Boolean, onReplace: (String) 
     }
     if (text.isBlank()) { Text("Select some text first, then choose Garble.", style = MaterialTheme.typography.bodyMedium); return }
     val target = peers.firstOrNull { it.threadId == to } ?: peers.first()
-    made?.let { g -> GarbleResult(g, target, onCopied = {}); return }
+    made?.let { g -> GarbleResult(g, target, expiresAt = madeUntil, onCopied = {}); return }
     Text("ENCRYPT FOR", style = MaterialTheme.typography.labelSmall, color = p.faint)
     Spacer(Modifier.height(8.dp))
     RecipientPicker(peers, target.threadId) { to = it.threadId }
@@ -207,7 +211,8 @@ private fun EncryptPart(text: String, replaceable: Boolean, onReplace: (String) 
     error?.let { Text(it, color = p.danger, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp)) }
     Spacer(Modifier.height(6.dp))
     PrimaryButton(if (replaceable) "Encrypt and replace" else "Encrypt", icon = Icons.Rounded.Lock) {
-        runCatching { Messenger.send(target.threadId, text.trim(), options.expiresInSec, options.readOnce, options.style) }.onSuccess { g -> if (replaceable) onReplace(g) else made = g }.onFailure { error = it.message }
+        val until = options.deadline()
+        runCatching { Messenger.send(target.threadId, text.trim(), options.expiresInSec, options.readOnce, options.style) }.onSuccess { g -> if (replaceable) onReplace(g) else { made = g; madeUntil = until } }.onFailure { error = it.message }
     }
     if (replaceable) Text("Your text is swapped for garble in the box you're typing in. Just press send.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
 }
@@ -218,21 +223,49 @@ private fun FilePart(uri: android.net.Uri, onOpenChat: (String) -> Unit, onClose
     val p = P
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val isGarble = remember { runCatching { context.contentResolver.openInputStream(uri)?.use { it.read() } == FileCodec.V_FILE.toInt() }.getOrDefault(false) }
-    var result by remember { mutableStateOf<Decrypted?>(null) }
-    var made by remember { mutableStateOf<java.io.File?>(null) }
-    var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var toSave by remember { mutableStateOf<Decrypted.FileRead?>(null) }
-    val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { out ->
-        uk.jj.garble.security.PickerHold.end()
-        val f = toSave; toSave = null
-        if (out != null && f != null) runCatching { context.contentResolver.openOutputStream(out)!!.use { o -> f.file.inputStream().use { it.copyTo(o) } } }
+    var isGarble by remember(uri) { mutableStateOf<Boolean?>(null) }
+    var details by remember(uri) { mutableStateOf<Pair<String, Long>?>(null) }
+    var result by remember(uri) { mutableStateOf<Decrypted?>(null) }
+    var made by remember(uri) { mutableStateOf<java.io.File?>(null) }
+    var busy by remember(uri) { mutableStateOf(false) }
+    var error by remember(uri) { mutableStateOf<String?>(null) }
+    var status by remember(uri) { mutableStateOf<String?>(null) }
+    var tries by remember(uri) { mutableStateOf(0) }
+    val saveFile = rememberFileSaver { status = it }
+    LaunchedEffect(uri, tries) {
+        isGarble = null
+        result = null
+        status = null
+        val file = withContext(Dispatchers.IO) { describe(context, uri) }
+        details = file
+        val container = withContext(Dispatchers.IO) {
+            runCatching {
+                checkNotNull(context.contentResolver.openInputStream(uri)).buffered().use { FileCodec.looksLikeContainer(it) }
+            }
+        }
+        if (container.isFailure) {
+            error = "Unable to read this file. Check access and try again."
+            return@LaunchedEffect
+        }
+        error = null
+        isGarble = container.getOrNull()
+        if (isGarble == true) result = readAttachment(context, uri)
     }
-    if (isGarble) {
-        LaunchedEffect(Unit) { result = withContext(Dispatchers.IO) { runCatching { context.contentResolver.openInputStream(uri)!!.buffered().use { Messenger.receiveFile(it, workDir(context, "in")) } }.getOrElse { Decrypted.Damaged } } }
+    if (isGarble == null) {
+        Text(error ?: "Checking file…", style = MaterialTheme.typography.bodyMedium)
+        if (error != null) SecondaryButton("Retry") { error = null; tries++ }
+        return
+    }
+    if (isGarble == true) {
         val r = result
-        if (r == null) Text("Opening…", style = MaterialTheme.typography.bodyMedium) else DecryptedCard(r, onOpenChat = { onOpenChat(it.threadId) }, onSave = { f -> toSave = f; uk.jj.garble.security.PickerHold.start(); saver.launch(f.message.fileName) })
+        if (r == null) Text("Opening…", style = MaterialTheme.typography.bodyMedium) else {
+            DecryptedCard(r, onOpenChat = { onOpenChat(it.threadId) }, onSave = saveFile, retry = { tries++ })
+            status?.let { Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp)) }
+            if (r == Decrypted.Damaged || r == Decrypted.NotForYou || r == Decrypted.StorageError) {
+                Spacer(Modifier.height(12.dp))
+                SecondaryButton("Encrypt as an ordinary file") { isGarble = false }
+            }
+        }
         Spacer(Modifier.height(12.dp)); SecondaryButton("Done", onClick = onClose)
         return
     }
@@ -240,7 +273,7 @@ private fun FilePart(uri: android.net.Uri, onOpenChat: (String) -> Unit, onClose
     if (contacts.isEmpty()) { Text("Pair a contact first, then you can send them encrypted files.", style = MaterialTheme.typography.bodyMedium); Spacer(Modifier.height(16.dp)); PrimaryButton("Open Garble", icon = Icons.Rounded.OpenInNew, onClick = onOpenApp); return }
     val peers = remember(contacts) { contacts.map { Peer.of(it) }.sortedBy { it.name.lowercase() } }
     var to by remember { mutableStateOf(peers.first().threadId) }
-    val (name, size) = remember { describe(context, uri) }
+    val (name, size) = details ?: return
     made?.let { f ->
         Text("Encrypted file ready", style = MaterialTheme.typography.titleMedium)
         Text("${f.name} · ${sizeOf(f.length())}", style = MaterialTheme.typography.bodySmall)
@@ -249,17 +282,29 @@ private fun FilePart(uri: android.net.Uri, onOpenChat: (String) -> Unit, onClose
     }
     Text("ENCRYPT FILE FOR", style = MaterialTheme.typography.labelSmall, color = p.faint)
     Spacer(Modifier.height(8.dp))
-    RecipientPicker(peers, to) { to = it.threadId }
+    RecipientPicker(peers, to) { if (!busy) to = it.threadId }
     Spacer(Modifier.height(10.dp))
     Text("📎 $name" + if (size > 0) " · ${sizeOf(size)}" else "", style = MaterialTheme.typography.bodyLarge, color = p.text)
     Spacer(Modifier.height(14.dp))
     PrimaryButton("Encrypt file", icon = Icons.Rounded.Lock, busy = busy, enabled = size <= FileCodec.MAX_BYTES) {
         busy = true
+        val target = to
         scope.launch {
-            val out = java.io.File(workDir(context, "out"), uk.jj.garble.ui.chat.safeName(name.substringBeforeLast('.')) + FileCodec.EXTENSION)
-            val r = withContext(Dispatchers.IO) { runCatching { context.contentResolver.openInputStream(uri)!!.use { i -> out.outputStream().buffered().use { o -> Messenger.sendFile(to, name, size.coerceAtLeast(0), context.contentResolver.getType(uri) ?: "application/octet-stream", i, o) } } } }
+            val r = withContext(Dispatchers.IO) {
+                runCatching {
+                    val out = outputFile(context, name)
+                    try {
+                        context.contentResolver.openInputStream(uri)!!.use { input ->
+                            out.outputStream().buffered().use { output ->
+                                Messenger.sendFile(target, name, size.coerceAtLeast(0), context.contentResolver.getType(uri) ?: "application/octet-stream", input, output)
+                            }
+                        }
+                        out
+                    } catch (e: Throwable) { out.delete(); throw e }
+                }
+            }
             busy = false
-            r.onSuccess { made = out; error = null }.onFailure { out.delete(); error = it.message?.takeIf { m -> m.isNotBlank() } ?: "Couldn't encrypt that file. Try again." }
+            r.onSuccess { made = it; error = null }.onFailure { error = it.message?.takeIf { m -> m.isNotBlank() } ?: "Couldn't encrypt that file. Try again." }
         }
     }
     if (size > FileCodec.MAX_BYTES) Text("Files can be up to 100 MB.", color = p.danger, style = MaterialTheme.typography.bodySmall)
@@ -280,11 +325,17 @@ private fun CompactUnlock() {
     val scope = rememberCoroutineScope()
     val quick = remember { QuickUnlock.enrolled(context) && QuickUnlock.available(context) }
     LaunchedEffect(Unit) { while (true) { wait = runCatching { vault.guard().remaining() }.getOrDefault(0L); delay(1000) } }
-    fun quickUnlock() { if (quick && Build.VERSION.SDK_INT >= 30) QuickUnlock.unlock(activity, vault) { e -> if (e != null) message = e } }
-    LaunchedEffect(Unit) { if (quick && wait == 0L) { delay(250); quickUnlock() } }
+    fun quickUnlock() { if (!busy && quick && Build.VERSION.SDK_INT >= 30) QuickUnlock.unlock(activity, vault) { e -> if (e != null) message = e } }
+    LaunchedEffect(Unit) {
+        if (quick && wait == 0L && !Garble.duressSet(context)) {
+            delay(250)
+            if (pw.isEmpty() && !vault.isOpen) quickUnlock()
+        }
+    }
     fun unlock() {
         val min = if (Garble.duressSet(context)) 4 else Vault.MIN_PASSWORD
         if (busy || wait > 0 || pw.length < min) { if (pw.isNotEmpty() && pw.length < min) message = "Passwords have at least $min characters."; return }
+        QuickUnlock.cancel()
         val chars = pw.toCharArray(); pw = ""; busy = true; message = "Checking…"
         scope.launch {
             val r = withContext(Dispatchers.Default) { runCatching { Garble.unlockAny(context, chars) { Garble.eraseEverything(context) } } }
@@ -300,7 +351,7 @@ private fun CompactUnlock() {
     Spacer(Modifier.height(12.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         PrimaryButton("Unlock", icon = Icons.Rounded.LockOpen, enabled = pw.isNotEmpty() && wait == 0L, busy = busy, modifier = Modifier.weight(1f)) { unlock() }
-        if (quick) SecondaryButton("Quick", icon = Icons.Rounded.Fingerprint, modifier = Modifier.weight(0.7f)) { quickUnlock() }
+        if (quick) SecondaryButton("Quick", icon = Icons.Rounded.Fingerprint, enabled = !busy && wait == 0L, modifier = Modifier.weight(0.7f)) { quickUnlock() }
     }
 }
 

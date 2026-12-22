@@ -17,18 +17,22 @@ val signing = Properties().apply {
 
 android {
     namespace = "uk.jj.garble"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "uk.jj.garble"
         minSdk = 29
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.0.2"
+        versionCode = 5
+        versionName = "1.0.4"
     }
 
     signingConfigs {
         create("release") {
+            enableV1Signing = false
+            enableV2Signing = true
+            enableV3Signing = false
+            enableV4Signing = false
             if (signing.isNotEmpty()) {
                 storeFile = rootProject.file(signing.getProperty("storeFile"))
                 storePassword = signing.getProperty("storePassword")
@@ -43,7 +47,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.getByName("release")
+            if (signing.isNotEmpty()) signingConfig = signingConfigs.getByName("release")
         }
     }
 

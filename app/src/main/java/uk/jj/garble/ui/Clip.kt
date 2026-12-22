@@ -23,16 +23,25 @@ object Clip {
     fun copyGarble(c: Context, garble: String) { cm(c).setPrimaryClip(ClipData.newPlainText("Garble", garble)) }
 
     fun copySecret(c: Context, text: String) {
+        val token = java.util.UUID.randomUUID().toString()
         val clip = ClipData.newPlainText("Garble message", text)
         clip.description.extras = PersistableBundle().apply {
+            putString("uk.jj.garble.clip", token)
             putBoolean(if (Build.VERSION.SDK_INT >= 33) ClipDescription.EXTRA_IS_SENSITIVE else "android.content.extra.IS_SENSITIVE", true)
         }
         cm(c).setPrimaryClip(clip)
         val app = c.applicationContext
         handler.postDelayed({
-            // Android only lets Garble read the clipboard while it's on screen. If it can't look (usually because
-            // the person has gone to another app to paste), clear it anyway rather than leave the message there.
-            runCatching { val now = cm(app).primaryClip?.getItemAt(0)?.text?.toString(); if (now == null || now == text) cm(app).clearPrimaryClip() }
+            // Never erase an unrelated or unreadable clipboard item.
+            runCatching {
+                val clipboard = cm(app)
+                val now = clipboard.primaryClip ?: return@runCatching
+                if (now.description.extras?.getString("uk.jj.garble.clip") == token &&
+                    now.itemCount == 1 && now.getItemAt(0).text?.toString() == text &&
+                    clipboard.primaryClipDescription?.extras?.getString("uk.jj.garble.clip") == token) {
+                    clipboard.clearPrimaryClip()
+                }
+            }
         }, 30_000)
     }
 

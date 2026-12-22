@@ -25,6 +25,8 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -133,48 +135,94 @@ private fun decodeFrame(image: ImageProxy, reader: QRCodeReader): String? {
 fun QrScanner(modifier: Modifier = Modifier, onCode: (String) -> Unit) {
     val p = P
     val context = LocalContext.current
-    var granted by remember { mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
+    fun permitted() = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+    var granted by remember { mutableStateOf(permitted()) }
     var asked by remember { mutableStateOf(false) }
+    var failure by remember { mutableStateOf<String?>(null) }
+    val owner = LocalLifecycleOwner.current
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it; asked = true }
-    LaunchedEffect(Unit) { if (!granted) launcher.launch(Manifest.permission.CAMERA) }
-
-    Box(modifier.aspectRatio(1f).clip(RoundedCornerShape(26.dp)).background(Color(0xFF02050A)), contentAlignment = Alignment.Center) {
-        if (granted) CameraFeed(onCode) else Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-            Box(Modifier.size(64.dp).clip(CircleShape).background(p.teal.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.CameraAlt, null, tint = p.teal) }
-            Spacer(Modifier.height(14.dp))
-            Text(if (asked) "Garble needs the camera to scan their code. Nothing is recorded or saved." else "Allow the camera to scan their code.", style = MaterialTheme.typography.bodyMedium, color = Color(0xFFB9C6DA), textAlign = TextAlign.Center)
-            Spacer(Modifier.height(16.dp))
-            PrimaryButton("Allow camera", modifier = Modifier.fillMaxWidth(0.8f)) { launcher.launch(Manifest.permission.CAMERA) }
+    DisposableEffect(owner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) granted = permitted()
         }
-        ScanOverlay()
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(Unit) { if (!granted) launcher.launch(Manifest.permission.CAMERA) }
+    Box(modifier.aspectRatio(1f).clip(RoundedCornerShape(26.dp)).background(Color(0xFF02050A)), contentAlignment = Alignment.Center) {
+        if (granted && failure == null) {
+            CameraFeed(onCode) { failure = "Camera unavailable. Close other camera apps and try again." }
+            ScanOverlay()
+        } else Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(Icons.Rounded.CameraAlt, null, tint = p.teal, modifier = Modifier.size(34.dp))
+            Spacer(Modifier.height(10.dp))
+            Text(failure ?: if (asked) "Allow camera access to scan their code. Nothing is recorded or saved." else "Allow the camera to scan their code.", style = MaterialTheme.typography.bodyMedium, color = Color(0xFFB9C6DA), textAlign = TextAlign.Center)
+            Spacer(Modifier.height(12.dp))
+            PrimaryButton(if (granted) "Retry camera" else "Allow camera") {
+                failure = null
+                granted = permitted()
+                if (!granted) launcher.launch(Manifest.permission.CAMERA)
+            }
+            if (asked && !granted) androidx.compose.material3.TextButton(onClick = {
+                runCatching {
+                    context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + context.packageName)))
+                }.onFailure { failure = "Open Android Settings and allow Garble camera access." }
+            }) { Text("Open settings", color = Color.White) }
+        }
     }
 }
 
 @Composable
-private fun CameraFeed(onCode: (String) -> Unit) {
+private fun CameraFeed(onCode: (String) -> Unit, onError: () -> Unit) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val callback by rememberUpdatedState(onCode)
-    val executor = remember { Executors.newSingleThreadExecutor() }
-    val view = remember { PreviewView(context).apply { scaleType = PreviewView.ScaleType.FILL_CENTER; implementationMode = PreviewView.ImplementationMode.COMPATIBLE } }
-    DisposableEffect(owner) {
-        val future = ProcessCameraProvider.getInstance(context)
-        var provider: ProcessCameraProvider? = null
+    val error by rememberUpdatedState(onError)
+    val view = remember(context) { PreviewView(context).apply { scaleType = PreviewView.ScaleType.FILL_CENTER; implementationMode = PreviewView.ImplementationMode.COMPATIBLE } }
+    DisposableEffect(owner, view) {
+        val executor = Executors.newSingleThreadExecutor()
+        val main = ContextCompat.getMainExecutor(context)
+        var active = true
+        var release: (() -> Unit)? = null
         val reader = QRCodeReader()
         var last: String? = null
-        future.addListener({
-            provider = future.get()
-            val preview = Preview.Builder().build().also { it.surfaceProvider = view.surfaceProvider }
-            val analysis = ImageAnalysis.Builder()
-                .setResolutionSelector(ResolutionSelector.Builder().setResolutionStrategy(ResolutionStrategy(AndroidSize(1280, 720), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)).build())
-                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
-            analysis.setAnalyzer(executor) { img ->
-                val text = try { decodeFrame(img, reader) } finally { img.close() }
-                if (text != null && text != last) { last = text; ContextCompat.getMainExecutor(context).execute { callback(text) } }
-            }
-            runCatching { provider?.unbindAll(); provider?.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis) }
-        }, ContextCompat.getMainExecutor(context))
-        onDispose { runCatching { provider?.unbindAll() }; executor.shutdown() }
+        val observer = androidx.lifecycle.Observer<androidx.camera.core.CameraState> { state ->
+            if (active && state?.error != null) error()
+        }
+        runCatching {
+            val future = ProcessCameraProvider.getInstance(context)
+            future.addListener({
+                if (active) runCatching {
+                    val provider = future.get()
+                    val preview = Preview.Builder().build().also { it.surfaceProvider = view.surfaceProvider }
+                    val analysis = ImageAnalysis.Builder()
+                        .setResolutionSelector(ResolutionSelector.Builder().setResolutionStrategy(ResolutionStrategy(AndroidSize(1280, 720), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)).build())
+                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
+                    val selector = if (provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)) CameraSelector.DEFAULT_BACK_CAMERA else CameraSelector.DEFAULT_FRONT_CAMERA
+                    val camera = provider.bindToLifecycle(owner, selector, preview, analysis)
+                    release = {
+                        camera.cameraInfo.cameraState.removeObserver(observer)
+                        analysis.clearAnalyzer()
+                        provider.unbind(preview, analysis)
+                    }
+                    camera.cameraInfo.cameraState.observe(owner, observer)
+                    analysis.setAnalyzer(executor) { img ->
+                        val text = try { decodeFrame(img, reader) } catch (_: Exception) { null } finally { img.close() }
+                        if (text != null && text != last) {
+                            last = text
+                            main.execute {
+                                if (active && owner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) callback(text)
+                            }
+                        }
+                    }
+                }.onFailure { if (active) error() }
+            }, main)
+        }.onFailure { if (active) error() }
+        onDispose {
+            active = false
+            runCatching { release?.invoke() }
+            executor.shutdown()
+        }
     }
     AndroidView({ view }, Modifier.fillMaxSize())
 }

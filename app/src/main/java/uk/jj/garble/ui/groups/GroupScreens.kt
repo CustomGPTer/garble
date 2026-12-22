@@ -90,7 +90,7 @@ fun NewGroup(onClose: () -> Unit, onOpen: (Group) -> Unit) {
     Page(if (made == null) "New group" else made!!.name, onClose) {
         val g = made
         if (g == null) {
-            Look("", Contact.EMOJIS.random(), (0 until AvatarColours.size).random(), "Create group") { name, emoji, colour ->
+            Look("", Contact.EMOJIS.random(), (0 until AvatarColours.size).random(), "Create group", emptyName = "New group", verified = false) { name, emoji, colour ->
                 val n = Group.create(name, emoji, colour); GroupBook.add(n); made = n
             }
         } else JoinCodeCard(g) { PrimaryButton("Open the group chat", icon = Icons.Rounded.Groups) { onOpen(g) } }

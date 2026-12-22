@@ -100,7 +100,9 @@ fun leftOf(expiresAt: Long): String {
 val TIMERS = listOf("Off" to 0, "1 min" to 60, "1 hour" to 3600, "1 day" to 86_400, "7 days" to 7 * 86_400)
 
 /** Options for the next message: disappear timer, read once and how the garble looks. */
-data class SendOptions(val expiresInSec: Int = 0, val readOnce: Boolean = false, val style: Style = Style.CODE)
+data class SendOptions(val expiresInSec: Int = 0, val readOnce: Boolean = false, val style: Style = Style.CODE) {
+    fun deadline(): Long = if (expiresInSec > 0) System.currentTimeMillis() + expiresInSec * 1000L else 0L
+}
 
 @Composable
 fun OptionsPanel(o: SendOptions, onChange: (SendOptions) -> Unit) {
@@ -115,14 +117,14 @@ fun OptionsPanel(o: SendOptions, onChange: (SendOptions) -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Read once", style = MaterialTheme.typography.titleSmall)
-                Text("Shown once, never saved on their phone", style = MaterialTheme.typography.bodySmall)
+                Text("Shown once. Files can be saved while open.", style = MaterialTheme.typography.bodySmall)
             }
             GarbleSwitch(o.readOnce, onChange = { onChange(o.copy(readOnce = it)) })
         }
         Spacer(Modifier.height(8.dp))
         Text("LOOKS LIKE", style = MaterialTheme.typography.labelSmall, color = p.faint)
         Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Chip("Code  gx1.Qm9…", o.style == Style.CODE) { onChange(o.copy(style = Style.CODE)) }
             Chip("Words  maple orbit…", o.style == Style.WORDS) { onChange(o.copy(style = Style.WORDS)) }
         }
@@ -181,7 +183,11 @@ fun MessageField(value: String, onChange: (String) -> Unit, placeholder: String,
 
 /** The garble just made, with Copy and Share. */
 @Composable
-fun GarbleResult(garble: String, to: Peer, onCopied: () -> Unit, extra: (@Composable () -> Unit)? = null) {
+fun GarbleResult(garble: String, to: Peer, onCopied: () -> Unit, expiresAt: Long = 0L, extra: (@Composable () -> Unit)? = null) {
+    if (expiresAt in 1..expiryClock(expiresAt)) {
+        Problem(Icons.Rounded.Timer, "Expired", "The message can no longer be shared.")
+        return
+    }
     val p = P
     val context = LocalContext.current
     AnimatedVisibility(true, enter = fadeIn() + slideInVertically { it / 6 }) {
@@ -199,8 +205,8 @@ fun GarbleResult(garble: String, to: Peer, onCopied: () -> Unit, extra: (@Compos
             }
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                PrimaryButton("Copy", icon = Icons.Rounded.ContentCopy, modifier = Modifier.weight(1f)) { Clip.copyGarble(context, garble); onCopied() }
-                SecondaryButton("Share", icon = Icons.Rounded.Share, modifier = Modifier.weight(1f)) { Clip.share(context, garble) }
+                PrimaryButton("Copy", icon = Icons.Rounded.ContentCopy, modifier = Modifier.weight(1f)) { if (expiresAt !in 1..System.currentTimeMillis()) { Clip.copyGarble(context, garble); onCopied() } }
+                SecondaryButton("Share", icon = Icons.Rounded.Share, modifier = Modifier.weight(1f)) { if (expiresAt !in 1..System.currentTimeMillis()) Clip.share(context, garble) }
             }
             if (extra != null) { Spacer(Modifier.height(10.dp)); extra() }
         }
@@ -221,7 +227,24 @@ fun shareFile(c: Context, f: File, mime: String = "application/octet-stream") {
 
 /** What a decrypt attempt found, as a card. */
 @Composable
-fun DecryptedCard(result: Decrypted, onOpenChat: ((Peer) -> Unit)? = null, onCopy: ((String) -> Unit)? = null, onSave: ((Decrypted.FileRead) -> Unit)? = null) {
+fun DecryptedCard(result: Decrypted, onOpenChat: ((Peer) -> Unit)? = null, onCopy: ((String) -> Unit)? = null, onSave: ((Decrypted.FileRead) -> Unit)? = null, retry: (() -> Unit)? = null) {
+    val message = when (result) {
+        is Decrypted.Read -> result.message
+        is Decrypted.FileRead -> result.message
+        is Decrypted.Sent -> result.message
+        else -> null
+    }
+    val time = expiryClock(message?.expiresAt ?: 0L)
+    if (message != null && message.expired(time)) {
+        if (result is Decrypted.FileRead) androidx.compose.runtime.LaunchedEffect(result.file) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                uk.jj.garble.data.Chats.releaseFile(message.id)
+                result.file.delete()
+            }
+        }
+        Problem(Icons.Rounded.Timer, "Expired", "This message has passed its disappearing timer.")
+        return
+    }
     val p = P
     val context = LocalContext.current
     when (result) {
@@ -237,7 +260,7 @@ fun DecryptedCard(result: Decrypted, onOpenChat: ((Peer) -> Unit)? = null, onCop
                 Spacer(Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (onOpenChat != null) PrimaryButton("Open chat", modifier = Modifier.weight(1f)) { onOpenChat(result.peer) }
-                    if (onCopy != null && !result.message.readOnce) SecondaryButton("Copy text", icon = Icons.Rounded.ContentCopy, modifier = Modifier.weight(1f)) { onCopy(result.message.text) }
+                    if (onCopy != null && !result.message.readOnce) SecondaryButton("Copy text", icon = Icons.Rounded.ContentCopy, modifier = Modifier.weight(1f)) { if (!result.message.expired()) onCopy(result.message.text) }
                 }
             }
         }
@@ -256,17 +279,22 @@ fun DecryptedCard(result: Decrypted, onOpenChat: ((Peer) -> Unit)? = null, onCop
                 Icon(Icons.Rounded.AttachFile, null, tint = p.teal); Spacer(Modifier.width(10.dp))
                 Column { Text(result.message.fileName, style = MaterialTheme.typography.titleSmall); Text(sizeOf(result.file.length()), style = MaterialTheme.typography.bodySmall) }
             }
+            if (result.message.expiresAt > 0) Note(Icons.Rounded.Timer, "Disappears in ${leftOf(result.message.expiresAt)}", p.warn)
             if (result.message.readOnce) Note(Icons.Rounded.LockClock, "Read once: save it now if you need it. It can't be opened again.", p.warn)
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (onSave != null) PrimaryButton("Save", icon = Icons.Rounded.Download, modifier = Modifier.weight(1f)) { onSave(result) }
-                SecondaryButton("Open", icon = Icons.Rounded.OpenInNew, modifier = Modifier.weight(1f)) { openWith(context, result.file, result.mime) }
+                if (onSave != null) PrimaryButton("Save", icon = Icons.Rounded.Download, modifier = Modifier.weight(1f)) { if (!result.message.expired()) onSave(result) }
+                SecondaryButton("Open", icon = Icons.Rounded.OpenInNew, modifier = Modifier.weight(1f)) { if (!result.message.expired()) openWith(context, result.file, result.mime) }
             }
         }
         is Decrypted.Sent -> Problem(Icons.Rounded.History, "You sent this", result.message?.let { m -> "To ${result.peer.name}: " + (if (m.fileName.isNotEmpty()) "📎 ${m.fileName}" else "“${m.text}”") } ?: "To ${result.peer.name}. It isn't in your history, so it can't be shown again.")
         is Decrypted.Blocked -> Problem(Icons.Rounded.Block, "From a blocked contact", "${result.peer.name} is blocked, so Garble didn't open it.", p.danger)
         is Decrypted.Gone -> Problem(Icons.Rounded.LockClock, "Already opened", "This is from ${result.peer.name}, but it was opened before and its one-time key is gone. That's forward secrecy at work. Keep chat history on to re-read messages.")
         is Decrypted.Expired -> Problem(Icons.Rounded.Timer, "This message has expired", "${result.peer.name} set it to disappear, and its time ran out before it was opened. Ask them to send it again.")
+        Decrypted.StorageError -> Column {
+            Problem(Icons.Rounded.ErrorOutline, "Could not finish opening", "Keep the original. Check storage and file access, or restore unreadable history in Settings, then try again.", p.warn)
+            if (retry != null) { Spacer(Modifier.height(8.dp)); SecondaryButton("Retry", onClick = retry) }
+        }
         Decrypted.NotForYou -> Problem(Icons.Rounded.NoEncryption, "Not for you", "This garble wasn't made for any of your contacts or groups, so it can't be opened on this phone.")
         Decrypted.Damaged -> Problem(Icons.Rounded.ErrorOutline, "Can't read this garble", "Part of it is missing or was changed. Ask them to send it again, copied in full.", p.danger)
         Decrypted.NoGarble -> Problem(Icons.Rounded.ErrorOutline, "No garble found", "There's no Garble message in that text.")

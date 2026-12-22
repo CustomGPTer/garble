@@ -13,6 +13,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.SecureRandom
 import java.util.UUID
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
@@ -209,6 +210,7 @@ class Vault(
     private val guard: WrongTryGuard,
     private val kdfChoices: List<Argon2.Params> = DEFAULT_KDF,
     private val minPassword: Int = MIN_PASSWORD,
+    private val checkReserved: (CharArray) -> Unit = {},
 ) {
     class Locked : IllegalStateException("Garble is locked.")
     class KeyLost(cause: Throwable?) : IllegalStateException("This phone can no longer read the key that protects Garble.", cause)
@@ -230,7 +232,8 @@ class Vault(
     private val keyFile get() = File(dir, "vault.key")
     private val checkFile get() = File(dir, "vault.check")
 
-    val isSetUp: Boolean get() = keyFile.isFile
+    // An inaccessible record or a surviving check file means we cannot assume a fresh vault.
+    val isSetUp: Boolean get() = !Files.notExists(keyFile.toPath()) || !Files.notExists(checkFile.toPath())
     val isOpen: Boolean get() = dek != null
     fun guard() = guard
 
@@ -268,6 +271,7 @@ class Vault(
     fun create(password: CharArray) {
         try {
             require(password.size >= minPassword) { "Use at least $minPassword characters." }
+            checkReserved(password)
             eraseFiles()
             val k = ByteArray(32).also { random.nextBytes(it) }
             val blob = KeyWrap.wrap(k, password, kdfChoices, random)
@@ -283,7 +287,7 @@ class Vault(
         try {
             guard.check()
             val blob = readBlob()
-            val k = try { KeyWrap.unwrap(blob, password) } catch (e: KeyWrap.NotEnoughMemory) { throw e } catch (e: Exception) {
+            val k = try { KeyWrap.unwrap(blob, password) } catch (_: AEADBadTagException) {
                 if (guard.failed()) { onErase(); throw WrongTryGuard.Erased() }
                 throw WrongPassword(guard.remaining())
             }
@@ -318,7 +322,7 @@ class Vault(
         try {
             require(newPassword.size >= MIN_PASSWORD) { "Use at least $MIN_PASSWORD characters." }
             val k = checkPassword(old, onErase)
-            try { writeBlob(KeyWrap.wrap(k, newPassword, kdfChoices, random)) } finally { k.fill(0) }
+            try { checkReserved(newPassword); writeBlob(KeyWrap.wrap(k, newPassword, kdfChoices, random)) } finally { k.fill(0) }
         } finally { old.fill('\u0000'); newPassword.fill('\u0000') }
     }
 
@@ -330,9 +334,16 @@ class Vault(
         try { if (!isOpen) return false; KeyWrap.unwrap(readBlob(), password).fill(0); return true } catch (_: Exception) { return false } finally { password.fill('\u0000') }
     }
 
-    /** True if [password] opens this vault, without opening it or counting a try. Used for the decoy (which has no limits). */
-    fun wouldOpen(password: CharArray): Boolean {
-        try { if (!isSetUp) return false; KeyWrap.unwrap(readBlob(), password).fill(0); return true } catch (_: Exception) { return false } finally { password.fill('\u0000') }
+    /** Compare only for credential routing and enrolment. An unreadable record is never a mismatch.
+     * readBlob verifies the outer device seal before a password mismatch can be considered. */
+    internal fun wouldOpen(password: CharArray, optional: Boolean = true): Boolean {
+        try {
+            if (optional && !isSetUp) return false
+            val blob = readBlob()
+            val key = try { KeyWrap.unwrap(blob, password) } catch (_: AEADBadTagException) { return false }
+            key.fill(0)
+            return true
+        } finally { password.fill('\u0000') }
     }
 
     /** Forgets the vault key from memory. */
@@ -347,5 +358,82 @@ class Vault(
     /** Removes the vault, its keys and the wrong-try record. The caller removes the rest of the app's data. */
     fun erase() {
         lock(); eraseFiles(); seal.forget()
+    }
+}
+
+
+/** One policy for enrolment, re-enrolment and password changes. */
+internal enum class Credential { MASTER, DECOY, WIPE }
+internal class CredentialUnavailable : IllegalStateException("Unable to unlock. Try again later.")
+
+/** Older versions could give two actions the same credential. A decoy must never reveal the
+ * real vault. A wipe requires a confirmed mismatch against every vault, even on upgrades.
+ * Ordinary passwords go through the normal attempt limits exactly once. */
+internal fun unlockRoute(
+    candidate: CharArray, master: Vault, decoy: Vault, wipe: (CharArray) -> Boolean
+): Credential {
+    return try {
+        when {
+            decoy.wouldOpen(candidate.copyOf()) -> Credential.DECOY
+            !wipe(candidate) -> Credential.MASTER
+            master.wouldOpen(candidate.copyOf(), optional = false) -> throw CredentialUnavailable()
+            else -> Credential.WIPE
+        }
+    } catch (_: Exception) { throw CredentialUnavailable() }
+}
+
+internal fun requireDistinct(
+    target: Credential, candidate: CharArray, master: Vault, decoy: Vault, wipe: (CharArray) -> Boolean
+) {
+    val taken = try {
+        (target != Credential.WIPE && wipe(candidate)) ||
+            (target != Credential.DECOY && decoy.wouldOpen(candidate.copyOf())) ||
+            (target != Credential.MASTER && master.wouldOpen(candidate.copyOf(), optional = false))
+    } catch (_: Exception) {
+        throw IllegalStateException("Could not check the existing credentials. Nothing was changed.")
+    }
+    require(!taken) { "Choose a different password or PIN. That one is already in use." }
+}
+
+/** Recover a partially written batch. Only encrypted files with hashed names are staged. */
+internal class RecordBatch(private val dir: File) {
+    private val undo = File(dir, ".undo")
+    private val active = File(undo, ".active")
+    private val record = Regex("[0-9a-f]{64}[.]rec")
+    fun recover() {
+        if (!undo.exists()) return
+        if (active.exists()) {
+            for (f in checkNotNull(undo.listFiles())) {
+                if (f.name.matches(record)) {
+                    Files.move(f.toPath(), File(dir, f.name).toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                } else if (f.name.endsWith(".absent") && f.name.removeSuffix(".absent").matches(record)) {
+                    Files.deleteIfExists(File(dir, f.name.removeSuffix(".absent")).toPath())
+                }
+            }
+            check(active.delete())
+        }
+        check(undo.deleteRecursively())
+    }
+    fun commit(files: List<File>, write: () -> Unit) {
+        recover()
+        check(undo.mkdir())
+        try {
+            files.forEach { f ->
+                require(f.parentFile == dir && f.name.matches(record))
+                if (f.exists()) {
+                    // atomicWrite always replaces the file, so a link preserves its old contents.
+                    val backup = File(undo, f.name)
+                    try { Files.createLink(backup.toPath(), f.toPath()) }
+                    catch (_: Exception) { f.copyTo(backup) }
+                } else check(File(undo, f.name + ".absent").createNewFile())
+            }
+            check(active.createNewFile())
+            write()
+            check(active.delete())
+        } catch (failure: Throwable) {
+            runCatching { recover() }.onFailure { failure.addSuppressed(it) }
+            throw failure
+        }
+        runCatching { undo.deleteRecursively() }
     }
 }

@@ -153,12 +153,13 @@ fun PasswordField(
     label: String,
     modifier: Modifier = Modifier,
     imeAction: ImeAction = ImeAction.Done,
-    onAction: () -> Unit = {},
+    onAction: (() -> Unit)? = null,
     focusRequester: FocusRequester? = null,
     isError: Boolean = false,
     enabled: Boolean = true,
 ) {
     val p = P
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
     var shown by remember { mutableStateOf(false) }
     OutlinedTextField(
         value = value,
@@ -171,7 +172,11 @@ fun PasswordField(
         textStyle = MaterialTheme.typography.bodyLarge.copy(color = p.text),
         visualTransformation = if (shown) VisualTransformation.None else PasswordVisualTransformation('●'),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = imeAction, autoCorrectEnabled = false),
-        keyboardActions = KeyboardActions(onDone = { onAction() }, onNext = { onAction() }, onGo = { onAction() }),
+        keyboardActions = KeyboardActions(
+            onDone = { onAction?.invoke() ?: focus.clearFocus() },
+            onNext = { if (onAction != null) onAction() else focus.moveFocus(androidx.compose.ui.focus.FocusDirection.Next) },
+            onGo = { onAction?.invoke() ?: focus.clearFocus() }
+        ),
         trailingIcon = {
             IconButton(onClick = { shown = !shown }, modifier = Modifier.semantics { contentDescription = if (shown) "Hide password" else "Show password" }) {
                 Icon(if (shown) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, null, tint = p.muted)

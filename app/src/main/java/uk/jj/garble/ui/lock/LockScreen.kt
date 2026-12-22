@@ -74,14 +74,22 @@ fun LockScreen(onErased: (String) -> Unit, autoPrompt: Boolean = true) {
     LaunchedEffect(Unit) { while (true) { wait = runCatching { vault.guard().remaining() }.getOrDefault(0L); delay(1000) } }
 
     fun quickUnlock() {
-        if (!quick || activity == null || Build.VERSION.SDK_INT < 30) return
+        if (busy || !quick || activity == null || Build.VERSION.SDK_INT < 30) return
         QuickUnlock.unlock(activity, vault) { e -> if (e != null) message = e }
     }
-    LaunchedEffect(Unit) { if (autoPrompt && quick && wait == 0L) { delay(350); quickUnlock() } }
+    // A device-authentication prompt always targets the real vault. Require an explicit tap
+    // when a special PIN is set, including on upgrades with overlapping credentials.
+    LaunchedEffect(Unit) {
+        if (autoPrompt && quick && wait == 0L && !Garble.duressSet(context)) {
+            delay(350)
+            if (pw.isEmpty() && !vault.isOpen) quickUnlock()
+        }
+    }
 
     fun unlock() {
         if (busy || wait > 0) return
         if (pw.length < Vault.MIN_PASSWORD && !Garble.duressSet(context)) { message = "Passwords have at least ${Vault.MIN_PASSWORD} characters."; return }
+        QuickUnlock.cancel()
         val chars = pw.toCharArray(); pw = ""
         busy = true; message = "Checking…"
         scope.launch {

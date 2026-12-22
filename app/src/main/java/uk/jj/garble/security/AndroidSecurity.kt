@@ -17,6 +17,7 @@ import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
 import androidx.annotation.RequiresApi
 import java.io.File
+import java.nio.file.Files
 import java.security.KeyStore
 import java.security.MessageDigest
 import uk.jj.garble.data.RecordStore
@@ -75,7 +76,17 @@ class SecureStore(private val dir: File, private val vault: Vault) : uk.jj.garbl
     }
     private fun recordKey(): ByteArray { val k = vault.key(); try { return Hkdf.derive(k, ByteArray(0), "garble/store".toByteArray(), 32) } finally { k.fill(0) } }
 
-    override fun put(name: String, data: ByteArray) {
+    private val batch = RecordBatch(dir)
+    @Synchronized override fun put(name: String, data: ByteArray) {
+        batch.recover()
+        writeRecord(name, data)
+    }
+    @Synchronized override fun commit(records: Map<String, ByteArray>) {
+        batch.commit(records.keys.map(::fileFor)) {
+            records.forEach { (name, data) -> writeRecord(name, data) }
+        }
+    }
+    private fun writeRecord(name: String, data: ByteArray) {
         val k = recordKey()
         try {
             val iv = ByteArray(12).also { random.nextBytes(it) }
@@ -83,7 +94,8 @@ class SecureStore(private val dir: File, private val vault: Vault) : uk.jj.garbl
             atomicWrite(fileFor(name), iv + c.doFinal(data))
         } finally { k.fill(0) }
     }
-    override fun get(name: String): ByteArray? {
+    @Synchronized override fun get(name: String): ByteArray? {
+        batch.recover()
         val f = fileFor(name); if (!f.isFile) return null
         val b = f.readBytes(); require(b.size >= 28) { "Record is damaged" }
         val k = recordKey()
@@ -93,7 +105,7 @@ class SecureStore(private val dir: File, private val vault: Vault) : uk.jj.garbl
         } finally { k.fill(0) }
     }
     fun delete(name: String) { fileFor(name).delete() }
-    fun wipe() { dir.listFiles()?.forEach { it.delete() } }
+    @Synchronized fun wipe(): Boolean = dir.listFiles()?.map { it.deleteRecursively() }?.all { it } ?: !dir.exists()
 }
 
 /**
@@ -232,12 +244,20 @@ object Duress {
     private fun wipeFile(c: Context) = File(c.noBackupFilesDir, "vault/duress")
     private val params = Argon2.Params(16384, 2, 1)
     private fun hash(pin: CharArray, salt: ByteArray): ByteArray { val b = String(pin).toByteArray(); try { return Argon2.hash(b, salt, params, 32) } finally { b.fill(0) } }
-    fun wipeSet(c: Context) = wipeFile(c).isFile
-    fun setWipe(c: Context, pin: CharArray) { val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }; try { atomicWrite(wipeFile(c), salt + hash(pin, salt)) } finally { pin.fill('\u0000') } }
+    fun wipeSet(c: Context) = !Files.notExists(wipeFile(c).toPath())
+    fun setWipe(c: Context, pin: CharArray) {
+        try {
+            check(Garble.real.isOpen && !Garble.decoyActive && !wipeSet(c)) { "Could not set the PIN. Check your settings." }
+            Garble.checkCredential(c, Credential.WIPE, pin)
+            val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
+            atomicWrite(wipeFile(c), salt + hash(pin, salt))
+        } finally { pin.fill('\u0000') }
+    }
     fun clearWipe(c: Context) { wipeFile(c).delete() }
     fun matchesWipe(c: Context, pin: CharArray): Boolean {
-        val b = runCatching { wipeFile(c).readBytes() }.getOrNull() ?: return false
-        if (b.size != 48) return false
+        if (!wipeSet(c)) return false
+        val b = wipeFile(c).readBytes()
+        check(b.size == 48)
         return MessageDigest.isEqual(hash(pin, b.copyOfRange(0, 16)), b.copyOfRange(16, 48))
     }
 }
@@ -286,37 +306,54 @@ object Garble {
         val guard = WrongTryGuard(File(dir, "wrong-tries"), { SystemClock.elapsedRealtime() }, {
             runCatching { Settings.Global.getInt(app.contentResolver, Settings.Global.BOOT_COUNT, -1).toLong() }.getOrDefault(-1L)
         })
-        real = Vault(dir, AndroidSeal("garble-vault-seal-v1"), guard)
+        real = Vault(dir, AndroidSeal("garble-vault-seal-v1"), guard, checkReserved = { checkCredential(app, Credential.MASTER, it) })
         realStore = SecureStore(File(app.noBackupFilesDir, "store").apply { mkdirs() }, real)
-        decoy = Vault(File(app.noBackupFilesDir, "decoy").apply { mkdirs() }, AndroidSeal("garble-decoy-seal-v1"), NoGuard(), listOf(Argon2.Params(16384, 2, 1)), minPassword = 4)
+        decoy = Vault(File(app.noBackupFilesDir, "decoy").apply { mkdirs() }, AndroidSeal("garble-decoy-seal-v1"), NoGuard(), listOf(Argon2.Params(16384, 2, 1)), minPassword = 4, checkReserved = { checkCredential(app, Credential.DECOY, it) })
         decoyStore = SecureStore(File(app.noBackupFilesDir, "decoy-store").apply { mkdirs() }, decoy)
         prefs = Prefs(app)
         wire()
         uk.jj.garble.data.Messenger.myName = { MyName.get() }
         cache = File(app.cacheDir, "garble")
         runCatching { File(cache, "in").deleteRecursively() }
-        runCatching { File(cache, "out").listFiles()?.filter { System.currentTimeMillis() - it.lastModified() > 86_400_000L }?.forEach { it.delete() } }
+        runCatching { File(cache, "out").listFiles()?.filter { System.currentTimeMillis() - it.lastModified() > 86_400_000L }?.forEach { it.deleteRecursively() } }
         ready = true
     }
 
-    /**
-     * What the lock screen calls: the wipe PIN erases everything, the decoy PIN opens the decoy, anything
-     * else is checked as the master password (with the wrong-password limits).
-     */
-    fun unlockAny(c: Context, password: CharArray, onErase: () -> Unit): Outcome {
+    /** Both password entry screens use the same checks before any irreversible action. */
+    @Synchronized fun unlockAny(c: Context, password: CharArray, onErase: () -> Unit): Outcome {
         try {
-            if (Duress.wipeSet(c) && Duress.matchesWipe(c, password.copyOf())) { eraseEverything(c); return Outcome.WIPED }
-            if (decoy.isSetUp && password.size >= 4) {
-                decoyActive = true
-                try { decoy.unlock(password.copyOf()) {}; return Outcome.DECOY } catch (_: Exception) { decoyActive = false }
+            if (decoyActive || real.isOpen) throw CredentialUnavailable()
+            return when (unlockRoute(password, real, decoy) { Duress.matchesWipe(c, it) }) {
+                Credential.DECOY -> {
+                    decoyActive = true
+                    try {
+                        decoy.unlock(password.copyOf()) {}
+                        Outcome.DECOY
+                    } catch (_: Exception) {
+                        decoy.lock()
+                        decoyActive = false
+                        throw CredentialUnavailable()
+                    }
+                }
+                Credential.WIPE -> { eraseEverything(c); Outcome.WIPED }
+                Credential.MASTER -> { real.unlock(password.copyOf(), onErase); Outcome.REAL }
             }
-            real.unlock(password.copyOf(), onErase)
-            return Outcome.REAL
         } finally { password.fill('\u0000') }
     }
 
     /** True if any duress PIN is set (the lock screen then accepts shorter entries). */
     fun duressSet(c: Context) = decoy.isSetUp || Duress.wipeSet(c)
+
+    internal fun checkCredential(c: Context, role: Credential, pin: CharArray) {
+        requireDistinct(role, pin, real, decoy) { Duress.matchesWipe(c, it) }
+    }
+
+    @Synchronized fun resetDecoy() {
+        check(!decoyActive && real.isOpen) { "Unlock Garble first." }
+        check(decoyStore.wipe()) { "Could not remove the old decoy data. Try again." }
+        decoy.erase()
+        check(!decoy.isSetUp) { "Could not remove the old decoy. Try again." }
+    }
 
     fun lock() { decoy.lock(); real.lock() }
 

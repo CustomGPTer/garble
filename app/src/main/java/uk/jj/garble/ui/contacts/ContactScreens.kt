@@ -110,7 +110,7 @@ fun ContactDetail(id: String, onClose: () -> Unit, onRepair: (Contact) -> Unit, 
             if (dialog == "look") {
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Column(Modifier.widthIn(max = 520.dp)) {
-                        Look(c.name, c.emoji, c.colour, "Save") { n, e, col -> ContactBook.update(c.copy(name = n, emoji = e, colour = col)); dialog = null }
+                        Look(c.name, c.emoji, c.colour, "Save", emptyName = if (practice) "Practice partner" else "Contact", verified = !practice && c.verified) { n, e, col -> ContactBook.update(c.copy(name = n, emoji = e, colour = col)); dialog = null }
                         Spacer(Modifier.height(24.dp))
                     }
                 }

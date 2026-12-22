@@ -74,6 +74,8 @@ object ContactCodec {
 interface RecordStore {
     fun put(name: String, data: ByteArray)
     fun get(name: String): ByteArray?
+    /** The on-device store overrides this with crash-recoverable encrypted record writes. */
+    fun commit(records: Map<String, ByteArray>) { records.forEach { (name, data) -> put(name, data) } }
 }
 
 /**
@@ -106,6 +108,15 @@ object ContactBook {
     private fun save(list: List<Contact>) {
         val s = store ?: throw IllegalStateException(if (unreadable) "Garble couldn't read its saved contacts, so nothing was changed." else "Garble is locked.")
         s.put(RECORD, ContactCodec.encode(list))
+        _contacts.value = list
+    }
+
+    /** Keep the same lock order as contact deletion: contacts, then chat history. */
+    @Synchronized internal fun receive(previous: Contact, next: Contact, m: ChatMessage, keep: Boolean) {
+        val s = checkNotNull(store)
+        check(get(previous.id) === previous) { "Contact changed. Try again." }
+        val list = _contacts.value.map { if (it === previous) next else it }
+        Chats.commitReceipt(previous.id, m, keep, s, RECORD to ContactCodec.encode(list))
         _contacts.value = list
     }
 

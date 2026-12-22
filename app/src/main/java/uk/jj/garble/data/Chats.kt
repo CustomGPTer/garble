@@ -33,7 +33,9 @@ data class ChatMessage(
     val fileName: String = "",
     /** In groups: who wrote it. */
     val sender: String = "",
-)
+) {
+    fun expired(now: Long = System.currentTimeMillis()) = expiresAt in 1..now
+}
 
 /**
  * Chat history, kept in the encrypted store (one record per contact) while unlocked, plus an index of
@@ -51,13 +53,30 @@ object Chats {
     /** Bumps whenever any chat changes, so screens refresh. */
     val changes: StateFlow<Int> = _changes
 
+    private val attachments = mutableMapOf<String, Decrypted.FileRead>()
+    @Synchronized fun rememberFile(r: Decrypted.FileRead) {
+        if (store != null && !r.message.readOnce) attachments[r.message.id] = r
+    }
+    @Synchronized fun pendingFile(id: String): Decrypted.FileRead? {
+        val r = attachments[id] ?: return null
+        if (r.message.expired() || !r.file.isFile) {
+            attachments.remove(id)
+            r.file.delete()
+            return null
+        }
+        return r
+    }
+    @Synchronized fun releaseFile(id: String) { attachments.remove(id) }
+
     @Synchronized fun open(s: RecordStore) {
+        attachments.clear()
+        store = null
         cache.clear(); broken.clear(); unreadable = false
         seen = try { s.get("seen")?.let { decodeSeen(it) } ?: HashMap() } catch (e: Exception) { unreadable = true; throw e }
         store = s
         _changes.value++
     }
-    @Synchronized fun close() { store = null; cache.clear(); seen.clear(); broken.clear(); _changes.value++ }
+    @Synchronized fun close() { attachments.clear(); store = null; cache.clear(); seen.clear(); broken.clear(); _changes.value++ }
 
     private fun key(contactId: String) = "chat-$contactId"
 
@@ -75,7 +94,13 @@ object Chats {
         val list = load(contactId) ?: return emptyList()
         // Drop anything past its expiry time.
         val now = System.currentTimeMillis()
-        if (list.removeAll { it.expiresAt in 1 until now }) save(contactId, list)
+        if (list.removeAll { it.expired(now) }) {
+            _changes.value++
+            // Preserve the filtered snapshot if storage is full. Reloading the stale
+            // record on every recomposition would cause a refresh loop. The next save
+            // persists this filtered snapshot, and reopening always filters again.
+            runCatching { save(contactId, list) }
+        }
         return list.toList()
     }
 
@@ -91,13 +116,38 @@ object Chats {
         _changes.value++
     }
 
+    /** Stage the history, receipt and contact transition as a single store operation.
+     * Nothing becomes visible in memory until the entire write has succeeded. */
+    @Synchronized internal fun commitReceipt(
+        contactId: String, m: ChatMessage, keep: Boolean,
+        expected: RecordStore? = store, contact: Pair<String, ByteArray>? = null
+    ) {
+        val s = checkNotNull(store)
+        check(expected === s)
+        val updated = if (keep) {
+            val history = checkNotNull(load(contactId)) { "Unreadable history" }
+            if (history.any { it.id == m.id }) history else (history + m).toMutableList()
+        } else null
+        val index = HashMap(seen).apply { put(m.id, contactId) }
+        val records = linkedMapOf<String, ByteArray>()
+        if (updated != null) records[key(contactId)] = encode(updated)
+        records["seen"] = encodeSeen(index)
+        if (contact != null) records[contact.first] = contact.second
+        s.commit(records)
+        if (updated != null) cache[contactId] = updated
+        seen = index
+        _changes.value++
+    }
+
     @Synchronized fun remove(contactId: String, id: String) {
+        attachments.remove(id)?.file?.delete()
         val list = load(contactId) ?: return
         if (list.removeAll { it.id == id }) save(contactId, list)
         _changes.value++
     }
 
     @Synchronized fun clear(contactId: String) {
+        attachments.values.filter { it.peer.threadId == contactId }.forEach { attachments.remove(it.message.id); it.file.delete() }
         broken -= contactId; cache[contactId] = mutableListOf(); save(contactId, mutableListOf())
         _changes.value++
     }
@@ -127,7 +177,7 @@ object Chats {
     }
     @Synchronized fun find(id: String): Pair<String, ChatMessage?>? { val cid = seen[id] ?: return null; return cid to messages(cid).firstOrNull { it.id == id } }
 
-    private fun save(contactId: String, list: List<ChatMessage>) { store?.put(key(contactId), encode(list.takeLast(5000))) }
+    private fun save(contactId: String, list: List<ChatMessage>) { store?.put(key(contactId), encode(list)) }
 
     fun encode(list: List<ChatMessage>): ByteArray {
         val bo = ByteArrayOutputStream()
@@ -169,6 +219,8 @@ sealed class Decrypted {
     data object NotForYou : Decrypted()
     data object Damaged : Decrypted()
     data object NoGarble : Decrypted()
+    /** The input can be retried after freeing storage or recovering damaged history. */
+    data object StorageError : Decrypted()
 }
 
 /** Sending and receiving, tying the codecs, contacts, groups and history together. */
@@ -202,18 +254,28 @@ object Messenger {
         val (opened, next) = GarbleCodec.open(text, ContactBook.contacts.value, GroupBook.groups.value) { Chats.wasSeen(it) }
         return when (opened) {
             is GarbleCodec.Opened.Message -> {
-                next?.let { ContactBook.update(it) }
                 val p = opened.payload; val now = System.currentTimeMillis()
                 val exp = expiry(p.sentAt, p.expiresInSec)
                 val peer = opened.contact?.let { Peer.of(it) } ?: Peer.of(opened.group!!)
                 val g = opened.group
-                if (g != null && opened.senderId != null && g.members[opened.senderId] != opened.senderName) GroupBook.update(g.copy(members = g.members + (opened.senderId to (opened.senderName ?: ""))))
+                if (g != null && opened.senderId != null && g.members[opened.senderId] != opened.senderName) {
+                    try { GroupBook.update(g.copy(members = g.members + (opened.senderId to (opened.senderName ?: "")))) }
+                    catch (_: Exception) { return Decrypted.StorageError }
+                }
                 val first = !Chats.wasSeen(opened.id)
-                // Its timer ran out before it was opened: the key is used up as normal, but the message isn't shown.
-                if (exp in 1..now) { if (first) Chats.add(peer.threadId, ChatMessage(opened.id, false, "", p.sentAt, exp, p.readOnce, sender = opened.senderName.orEmpty()), false); return Decrypted.Expired(peer) }
                 val m = Chats.find(opened.id)?.second ?: ChatMessage(opened.id, false, p.text, p.sentAt, exp, p.readOnce, sender = opened.senderName.orEmpty())
-                if (first) Chats.add(peer.threadId, m, peer.keepHistory && !p.readOnce && (exp == 0L || exp > now))
-                if (!first && p.readOnce) Decrypted.Gone(peer) else Decrypted.Read(peer, m, first)
+                if (first) {
+                    val keep = peer.keepHistory && !p.readOnce && !m.expired(now)
+                    try {
+                        if (next != null) ContactBook.receive(checkNotNull(opened.contact), next, m, keep)
+                        else Chats.commitReceipt(peer.threadId, m, keep)
+                    } catch (_: Exception) { return Decrypted.StorageError }
+                }
+                when {
+                    m.expired() -> Decrypted.Expired(peer)
+                    !first && p.readOnce -> Decrypted.Gone(peer)
+                    else -> Decrypted.Read(peer, m, first)
+                }
             }
             is GarbleCodec.Opened.Mine -> { val peer = opened.contact?.let { Peer.of(it) } ?: Peer.of(opened.group!!); Decrypted.Sent(peer, Chats.find(opened.id)?.second) }
             is GarbleCodec.Opened.FromBlocked -> Decrypted.Blocked(Peer.of(opened.contact))
@@ -237,24 +299,56 @@ object Messenger {
     @Synchronized fun receiveFile(input: InputStream, dir: File): Decrypted {
         dir.mkdirs()
         var target: File? = null
-        val r = FileCodec.open(input, ContactBook.contacts.value) { _, meta ->
-            val safe = meta.name.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").ifBlank { "file" }
-            File(dir, safe).also { target = it }.outputStream()
-        }
-        return when (r) {
-            is FileCodec.Result.Opened -> {
-                ContactBook.update(r.next)
-                val fexp = expiry(r.meta.sentAt, r.meta.expiresInSec)
-                if (fexp in 1..System.currentTimeMillis()) { target?.delete(); Chats.add(r.contact.id, ChatMessage(r.id, false, "", r.meta.sentAt, fexp, r.meta.readOnce, fileName = r.meta.name), false); return Decrypted.Expired(Peer.of(r.contact)) }
-                val m = ChatMessage(r.id, false, "", r.meta.sentAt, expiry(r.meta.sentAt, r.meta.expiresInSec), r.meta.readOnce, fileName = r.meta.name)
-                Chats.add(r.contact.id, m, r.contact.keepHistory && !r.meta.readOnce)
-                Decrypted.FileRead(Peer.of(r.contact), m, target!!, r.meta.mime)
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        val incoming = java.security.DigestInputStream(input, digest)
+        var keepFile = false
+        var writeError = false
+        try {
+            val r = FileCodec.open(incoming, ContactBook.contacts.value) { _, meta ->
+                val safe = meta.name.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_")
+                    .take(80).trim('.',' ').ifBlank { "file" }
+                try {
+                    val session = java.nio.file.Files.createTempDirectory(dir.toPath(), "delivery-").toFile()
+                    val f = File(session, safe).also { target = it }
+                    object : java.io.FileOutputStream(f) {
+                        override fun write(b: ByteArray) {
+                            try { super.write(b) } catch (e: java.io.IOException) { writeError = true; throw e }
+                        }
+                    }
+                } catch (e: Exception) { writeError = true; throw e }
             }
-            is FileCodec.Result.Mine -> Decrypted.Sent(Peer.of(r.contact), null)
-            is FileCodec.Result.Blocked -> Decrypted.Blocked(Peer.of(r.contact))
-            is FileCodec.Result.AlreadyOpened -> Decrypted.Gone(Peer.of(r.contact))
-            FileCodec.Result.NotForYou -> { target?.delete(); Decrypted.NotForYou }
-            FileCodec.Result.Damaged -> { target?.delete(); Decrypted.Damaged }
+            return when (r) {
+                is FileCodec.Result.Opened -> {
+                    val peer = Peer.of(r.contact)
+                    val m = ChatMessage(r.id, false, "", r.meta.sentAt, expiry(r.meta.sentAt, r.meta.expiresInSec), r.meta.readOnce, fileName = r.meta.name)
+                    try { ContactBook.receive(r.contact, r.next, m, r.contact.keepHistory && !r.meta.readOnce && !m.expired()) }
+                    catch (_: Exception) { return Decrypted.StorageError }
+                    if (m.expired()) return Decrypted.Expired(peer)
+                    val ready = Decrypted.FileRead(peer, m, checkNotNull(target), r.meta.mime)
+                    Chats.rememberFile(ready)
+                    keepFile = true
+                    ready
+                }
+                is FileCodec.Result.Mine -> Decrypted.Sent(Peer.of(r.contact), null)
+                is FileCodec.Result.Blocked -> Decrypted.Blocked(Peer.of(r.contact))
+                is FileCodec.Result.AlreadyOpened -> {
+                    // Retry only the exact same attachment during this unlocked session.
+                    val buffer = ByteArray(32768)
+                    var remaining = FileCodec.MAX_BYTES + 2_000_000L
+                    while (true) {
+                        val count = incoming.read(buffer)
+                        if (count < 0) break
+                        remaining -= count
+                        if (count == 0 || remaining < 0) return Decrypted.Damaged
+                    }
+                    val id = digest.digest().take(12).joinToString("") { "%02x".format(it) }
+                    Chats.pendingFile(id)?.takeIf { it.peer.threadId == r.contact.id } ?: Decrypted.Gone(Peer.of(r.contact))
+                }
+                FileCodec.Result.NotForYou -> Decrypted.NotForYou
+                FileCodec.Result.Damaged -> if (writeError) Decrypted.StorageError else Decrypted.Damaged
+            }
+        } finally {
+            if (!keepFile) target?.let { it.delete(); it.parentFile?.delete() }
         }
     }
 
@@ -267,22 +361,41 @@ object Messenger {
         "Got it! When you're ready, pair a real contact in person and compare the six words.",
     )
 
-    fun createPractice(store: RecordStore): Contact {
+    /** Backups made before per-chat partners contain only this phone's half of a practice
+     * conversation. Keep its id, history and customisations, and pair fresh local partners. */
+    @Synchronized fun ensurePractice(store: RecordStore, id: String): Boolean {
+        val mine = checkNotNull(ContactBook.get(id))
+        require(id.startsWith(Peer.PRACTICE))
+        val key = "$PARTNER-$id"
+        fun partner(k: String) = store.get(k)?.let { ContactCodec.decode(it).firstOrNull() }
+            ?.takeIf { it.myPublic.contentEquals(mine.theirPublic) && it.theirPublic.contentEquals(mine.myPublic) }
+        if (partner(key) != null) return false
+        val legacy = partner(PARTNER)
+        if (legacy != null) {
+            store.put(key, ContactCodec.encode(listOf(legacy)))
+            return false
+        }
+        createPractice(store, mine)
+        return true
+    }
+
+    @Synchronized fun createPractice(store: RecordStore, previous: Contact? = null): Contact {
         val me = uk.jj.garble.crypto.X25519.generate(); val them = uk.jj.garble.crypto.X25519.generate()
-        val id = Peer.PRACTICE + Contact.newId()
-        val mine = Contact(id, "Practice partner", "🤖", 4, me.privateKey, me.publicKey, them.publicKey, System.currentTimeMillis(), false)
+        val id = previous?.id ?: (Peer.PRACTICE + Contact.newId())
+        val mine = previous?.copy(myPrivate = me.privateKey, myPublic = me.publicKey, theirPublic = them.publicKey, state = byteArrayOf()) ?: Contact(id, "Practice partner", "🤖", 4, me.privateKey, me.publicKey, them.publicKey, System.currentTimeMillis(), false)
         val partner = Contact("partner", "You", "🙂", 0, them.privateKey, them.publicKey, me.publicKey, System.currentTimeMillis(), false)
-        store.put(PARTNER, ContactCodec.encode(listOf(partner)))
+        store.put("$PARTNER-$id", ContactCodec.encode(listOf(partner)))
         ContactBook.add(mine)
         return mine
     }
 
     /** The practice partner's reply to what you sent, as garble for you to open. */
-    @Synchronized fun practiceReply(store: RecordStore): String {
-        val partner = store.get(PARTNER)?.let { ContactCodec.decode(it).first() } ?: throw IllegalStateException("No practice partner")
+    @Synchronized fun practiceReply(store: RecordStore, id: String = ContactBook.contacts.value.first { it.id.startsWith(Peer.PRACTICE) }.id): String {
+        ensurePractice(store, id)
+        val partner = store.get("$PARTNER-$id")?.let { ContactCodec.decode(it).first() } ?: throw IllegalStateException("No practice partner")
         val n = Ratchet.of(partner).sendN
         val (g, next) = GarbleCodec.seal(partner, Payload(replies[n % replies.size], System.currentTimeMillis()))
-        store.put(PARTNER, ContactCodec.encode(listOf(next)))
+        store.put("$PARTNER-$id", ContactCodec.encode(listOf(next)))
         return g
     }
 }

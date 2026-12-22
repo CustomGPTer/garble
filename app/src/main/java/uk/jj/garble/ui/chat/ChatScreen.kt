@@ -11,6 +11,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -124,48 +128,60 @@ fun ChatScreen(threadId: String, onClose: () -> Unit, onInfo: () -> Unit, note: 
     val peer = remember(contacts, groups, threadId) { Peer.find(threadId) }
     var draft by remember { mutableStateOf("") }
     var made by remember { mutableStateOf<String?>(null) }
+    var madeUntil by remember { mutableStateOf(0L) }
     var madeFile by remember { mutableStateOf<File?>(null) }
     var menu by remember { mutableStateOf(false) }
     var showOptions by remember { mutableStateOf(false) }
     var options by remember { mutableStateOf(SendOptions(style = Garble.prefs.style)) }
     var confirmClear by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<ChatMessage?>(null) }
+    var retryText by remember { mutableStateOf<String?>(null) }
     var popup by remember { mutableStateOf<Decrypted?>(null) }
     var practiceGarble by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     BackHandler { when { showOptions -> showOptions = false; made != null || madeFile != null -> { made = null; madeFile = null }; else -> onClose() } }
     if (peer == null) { LaunchedEffect(Unit) { onClose() }; return }
-    // Timed messages: refresh every few seconds so countdowns move and expired messages go.
-    var clock by remember { androidx.compose.runtime.mutableIntStateOf(0) }
-    LaunchedEffect(threadId) { while (true) { kotlinx.coroutines.delay(5000); if (Chats.messages(threadId).any { it.expiresAt > 0 }) clock++ } }
+    val nextExpiry = remember(tick, threadId) {
+        Chats.messages(threadId).map { it.expiresAt }.filter { it > 0 }.minOrNull() ?: 0L
+    }
+    val clock = expiryClock(nextExpiry)
     val messages = remember(tick, threadId, clock) { Chats.messages(threadId) }
+    val selectedTime = expiryClock(selected?.expiresAt ?: 0L)
+    LaunchedEffect(selectedTime, selected) { if (selected?.expired(selectedTime) == true) selected = null }
     val list = rememberLazyListState()
     LaunchedEffect(messages.size) { if (messages.isNotEmpty()) list.animateScrollToItem(messages.size - 1) }
 
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uk.jj.garble.security.PickerHold.end()
         if (uri == null) return@rememberLauncherForActivityResult
-        val (name, size) = describe(context, uri)
-        if (size > FileCodec.MAX_BYTES) { note("Files can be up to 100 MB."); return@rememberLauncherForActivityResult }
         busy = true
+        val selectedOptions = options
+        val until = selectedOptions.deadline()
         scope.launch {
-            val out = File(workDir(context, "out"), safeName(name.substringBeforeLast('.')) + FileCodec.EXTENSION)
             val r = withContext(Dispatchers.IO) {
                 runCatching {
-                    context.contentResolver.openInputStream(uri)!!.use { input -> out.outputStream().buffered().use { o ->
-                        Messenger.sendFile(threadId, name, size.coerceAtLeast(0), context.contentResolver.getType(uri) ?: "application/octet-stream", input, o, options.expiresInSec, options.readOnce)
-                    } }
+                    val (name, size) = describe(context, uri)
+                    if (size > FileCodec.MAX_BYTES) throw FileCodec.TooBig()
+                    val out = outputFile(context, name)
+                    try {
+                        context.contentResolver.openInputStream(uri)!!.use { input -> out.outputStream().buffered().use { o ->
+                            Messenger.sendFile(threadId, name, size.coerceAtLeast(0), context.contentResolver.getType(uri) ?: "application/octet-stream", input, o, selectedOptions.expiresInSec, selectedOptions.readOnce)
+                        } }
+                        out
+                    } catch (e: Throwable) { out.delete(); throw e }
                 }
             }
             busy = false
-            r.onSuccess { madeFile = out; made = null }.onFailure { out.delete(); note(it.message ?: "Couldn't encrypt that file.") }
+            r.onSuccess { madeFile = it; made = null; madeUntil = until }.onFailure { note(it.message ?: "Couldn't encrypt that file.") }
         }
     }
 
-    fun pasteReply() {
-        val text = Clip.read(context)
+    fun pasteReply(retry: String? = null) {
+        val text = retry ?: Clip.read(context)
         if (text.isNullOrBlank()) { note("The clipboard is empty. Copy their garble first."); return }
         val r = runCatching { Messenger.receive(text) }.getOrElse { Decrypted.Damaged }
+        retryText = text.takeIf { r == Decrypted.StorageError }
+        popup = null
         if (r is Decrypted.Read && r.peer.threadId == threadId) {
             haptics.performHapticFeedback(HapticFeedbackType.LongPress); practiceGarble = null
             if (!r.firstTime) note("Already in this chat.")
@@ -174,11 +190,17 @@ fun ChatScreen(threadId: String, onClose: () -> Unit, onInfo: () -> Unit, note: 
     }
 
     fun send() {
-        if (draft.isBlank()) return
-        runCatching { Messenger.send(threadId, draft.trim(), options.expiresInSec, options.readOnce, options.style) }
+        if (draft.isBlank() || busy) return
+        val until = options.deadline()
+        runCatching {
+            if (peer.practice) Messenger.ensurePractice(Garble.store, threadId)
+            Messenger.send(threadId, draft.trim(), options.expiresInSec, options.readOnce, options.style)
+        }
             .onSuccess { g ->
-                made = g; madeFile = null; draft = ""; Clip.copyGarble(context, g); note("Encrypted and copied. Paste it into any app.")
-                if (peer.practice) practiceGarble = runCatching { Messenger.practiceReply(Garble.store) }.getOrNull()
+                made = g; madeFile = null; madeUntil = until; draft = ""; Clip.copyGarble(context, g); note("Encrypted and copied. Paste it into any app.")
+                showOptions = false
+                if (peer.practice) practiceGarble = runCatching { Messenger.practiceReply(Garble.store, threadId) }
+                    .onFailure { note("Practice partner could not reply. Check storage and try again.") }.getOrNull()
             }
             .onFailure { note(it.message ?: "Couldn't encrypt.") }
     }
@@ -215,71 +237,78 @@ fun ChatScreen(threadId: String, onClose: () -> Unit, onInfo: () -> Unit, note: 
                     items(messages, key = { it.id }) { m -> Bubble(m, peer.isGroup, clock) { haptics.performHapticFeedback(HapticFeedbackType.LongPress); selected = m } }
                 }
             }
-            Column(Modifier.fillMaxWidth().background(p.bar.copy(alpha = if (p.dark) 0.85f else 0.95f)).padding(horizontal = 12.dp, vertical = 10.dp)) {
-                practiceGarble?.let { g ->
-                    GlassCard(Modifier.fillMaxWidth(), padding = 12.dp) {
-                        Text("Your practice partner replied", style = MaterialTheme.typography.titleSmall)
-                        Text("Copy their garble, then tap the paste button to open it.", style = MaterialTheme.typography.bodySmall)
-                        Spacer(Modifier.height(8.dp))
-                        PrimaryButton("Copy their reply", icon = Icons.Rounded.ContentCopy) { Clip.copyGarble(context, g); note("Copied. Now tap the paste button.") }
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth().heightIn(max = maxHeight * 0.8f).verticalScroll(rememberScrollState()).background(p.bar.copy(alpha = if (p.dark) 0.85f else 0.95f)).padding(horizontal = 12.dp, vertical = 10.dp)) {
+                    if (!showOptions) practiceGarble?.let { g ->
+                        GlassCard(Modifier.fillMaxWidth(), padding = 12.dp) {
+                            Text("Your practice partner replied", style = MaterialTheme.typography.titleSmall)
+                            Text("Copy their garble, then tap the paste button to open it.", style = MaterialTheme.typography.bodySmall)
+                            Spacer(Modifier.height(8.dp))
+                            PrimaryButton("Copy their reply", icon = Icons.Rounded.ContentCopy) { Clip.copyGarble(context, g); note("Copied. Now tap the paste button.") }
+                        }
+                        Spacer(Modifier.height(10.dp))
                     }
-                    Spacer(Modifier.height(10.dp))
-                }
-                made?.let { g ->
-                    GarbleResult(g, peer, onCopied = { note("Garble copied. Paste it into any app.") }) {
-                        TextButton(onClick = { made = null }, modifier = Modifier.fillMaxWidth()) { Text("Done", color = p.muted) }
+                    if (!showOptions && practiceGarble == null) made?.let { g ->
+                        GarbleResult(g, peer, expiresAt = madeUntil, onCopied = { note("Garble copied. Paste it into any app.") }) {
+                            TextButton(onClick = { made = null }, modifier = Modifier.fillMaxWidth()) { Text("Done", color = p.muted) }
+                        }
+                        Spacer(Modifier.height(10.dp))
                     }
-                    Spacer(Modifier.height(10.dp))
-                }
-                madeFile?.let { f ->
-                    GlassCard(Modifier.fillMaxWidth(), padding = 12.dp) {
-                        Text("Encrypted file ready", style = MaterialTheme.typography.titleSmall)
-                        Text("${f.name} · ${sizeOf(f.length())}. Send the .garble file any way you like.", style = MaterialTheme.typography.bodySmall)
-                        Spacer(Modifier.height(8.dp))
-                        PrimaryButton("Send file", icon = Icons.Rounded.AttachFile) { shareFile(context, f) }
-                        TextButton(onClick = { madeFile = null }, modifier = Modifier.fillMaxWidth()) { Text("Done", color = p.muted) }
+                    if (!showOptions) madeFile?.let { f ->
+                        if (madeUntil in 1..expiryClock(madeUntil)) {
+                            Text("This file has expired.", style = MaterialTheme.typography.bodyMedium)
+                            TextButton(onClick = { madeFile = null }) { Text("Dismiss") }
+                            return@let
+                        }
+                        GlassCard(Modifier.fillMaxWidth(), padding = 12.dp) {
+                            Text("Encrypted file ready", style = MaterialTheme.typography.titleSmall)
+                            Text("${f.name} · ${sizeOf(f.length())}. Send the .garble file any way you like.", style = MaterialTheme.typography.bodySmall)
+                            Spacer(Modifier.height(8.dp))
+                            PrimaryButton("Send file", icon = Icons.Rounded.AttachFile) { if (madeUntil !in 1..System.currentTimeMillis()) shareFile(context, f) }
+                            TextButton(onClick = { madeFile = null }, modifier = Modifier.fillMaxWidth()) { Text("Done", color = p.muted) }
+                        }
+                        Spacer(Modifier.height(10.dp))
                     }
-                    Spacer(Modifier.height(10.dp))
-                }
-                if (showOptions) {
-                    OptionsPanel(options) { options = it }
-                    if (!peer.isGroup) { Spacer(Modifier.height(8.dp)); uk.jj.garble.ui.components.SecondaryButton("Send a photo or file", icon = Icons.Rounded.AttachFile) { if (!busy) { showOptions = false; uk.jj.garble.security.PickerHold.start(); pick.launch(arrayOf("*/*")) } } }
-                    Spacer(Modifier.height(10.dp))
-                }
-                options.summary()?.let { s -> Row(Modifier.padding(bottom = 6.dp, start = 4.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Rounded.Timer, null, tint = p.warn, modifier = Modifier.size(14.dp)); Spacer(Modifier.width(6.dp)); Text(s, style = MaterialTheme.typography.labelMedium, color = p.warn) } }
-                Row(verticalAlignment = Alignment.Bottom) {
-                    IconButton(onClick = { pasteReply() }, modifier = Modifier.size(48.dp).clip(CircleShape).background(p.surface)) { Icon(Icons.Rounded.ContentPaste, "Paste their reply", tint = p.teal) }
-                    Spacer(Modifier.width(6.dp))
-                    IconButton(onClick = { showOptions = !showOptions }, modifier = Modifier.size(48.dp).clip(CircleShape).background(if (showOptions) p.teal.copy(alpha = 0.18f) else p.surface)) {
-                        Icon(if (showOptions) Icons.Rounded.Close else Icons.Rounded.Add, if (showOptions) "Close options" else "Options, photos and files", tint = p.teal)
+                    if (showOptions) {
+                        OptionsPanel(options) { options = it }
+                        if (!peer.isGroup) { Spacer(Modifier.height(8.dp)); uk.jj.garble.ui.components.SecondaryButton("Send a photo or file", icon = Icons.Rounded.AttachFile) { if (!busy) { showOptions = false; uk.jj.garble.security.PickerHold.start(); pick.launch(arrayOf("*/*")) } } }
+                        Spacer(Modifier.height(10.dp))
                     }
-                    Spacer(Modifier.width(8.dp))
-                    MessageField(draft, { if (it.length <= 20_000) draft = it }, "Message", Modifier.weight(1f), minLines = 1)
-                    Spacer(Modifier.width(8.dp))
-                    IconButton(onClick = { send() }, enabled = draft.isNotBlank(),
-                        modifier = Modifier.size(52.dp).clip(CircleShape).background(if (draft.isNotBlank()) p.accent else SolidColor(p.border)),
-                    ) { Icon(Icons.Rounded.Lock, "Encrypt", tint = if (draft.isNotBlank()) p.onAccent else p.faint) }
+                    options.summary()?.let { s -> Row(Modifier.padding(bottom = 6.dp, start = 4.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Rounded.Timer, null, tint = p.warn, modifier = Modifier.size(14.dp)); Spacer(Modifier.width(6.dp)); Text(s, style = MaterialTheme.typography.labelMedium, color = p.warn) } }
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        IconButton(onClick = { pasteReply() }, modifier = Modifier.size(48.dp).clip(CircleShape).background(p.surface)) { Icon(Icons.Rounded.ContentPaste, "Paste their reply", tint = p.teal) }
+                        Spacer(Modifier.width(6.dp))
+                        IconButton(onClick = { showOptions = !showOptions }, modifier = Modifier.size(48.dp).clip(CircleShape).background(if (showOptions) p.teal.copy(alpha = 0.18f) else p.surface)) {
+                            Icon(if (showOptions) Icons.Rounded.Close else Icons.Rounded.Add, if (showOptions) "Close options" else "Options, photos and files", tint = p.teal)
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        MessageField(draft, { if (it.length <= 20_000) draft = it }, "Message", Modifier.weight(1f), minLines = 1)
+                        Spacer(Modifier.width(8.dp))
+                        IconButton(onClick = { send() }, enabled = draft.isNotBlank() && !busy,
+                            modifier = Modifier.size(52.dp).clip(CircleShape).background(if (draft.isNotBlank()) p.accent else SolidColor(p.border)),
+                        ) { Icon(Icons.Rounded.Lock, "Encrypt", tint = if (draft.isNotBlank()) p.onAccent else p.faint) }
+                    }
                 }
             }
         }
     }
 
-    selected?.let { m ->
+    selected?.takeUnless { it.expired(selectedTime) }?.let { m ->
         AlertDialog(
             onDismissRequest = { selected = null }, containerColor = p.surfaceStrong,
             title = { Text(if (m.outgoing) "You sent · ${timeOf(m.at)}" else "${m.sender.ifBlank { peer.name }} · ${timeOf(m.at)}", style = MaterialTheme.typography.titleMedium) },
             text = { Text(if (m.fileName.isNotEmpty()) "📎 ${m.fileName}" else m.text, style = MaterialTheme.typography.bodyLarge, color = p.text) },
             confirmButton = {
                 Column(horizontalAlignment = Alignment.End) {
-                    if (m.outgoing && m.garble.isNotEmpty()) TextButton(onClick = { Clip.copyGarble(context, m.garble); selected = null; note("Garble copied.") }) { Text("Copy garble again", color = p.teal) }
-                    if (m.fileName.isEmpty()) TextButton(onClick = { Clip.copySecret(context, m.text); selected = null; note("Copied. The clipboard clears in 30 seconds.") }) { Text("Copy text", color = p.teal) }
+                    if (m.outgoing && m.garble.isNotEmpty()) TextButton(onClick = { if (m.expired()) return@TextButton; Clip.copyGarble(context, m.garble); selected = null; note("Garble copied.") }) { Text("Copy garble again", color = p.teal) }
+                    if (m.fileName.isEmpty()) TextButton(onClick = { if (m.expired()) return@TextButton; Clip.copySecret(context, m.text); selected = null; note("Copied. Garble will try to clear this copy in 30 seconds.") }) { Text("Copy text", color = p.teal) }
                     TextButton(onClick = { Chats.remove(threadId, m.id); selected = null }) { Text("Delete from this phone", color = p.danger) }
                 }
             },
         )
     }
     popup?.let { r ->
-        AlertDialog(onDismissRequest = { popup = null }, containerColor = p.surfaceStrong, text = { DecryptedCard(r) }, confirmButton = { TextButton(onClick = { popup = null }) { Text("OK", color = p.teal) } })
+        AlertDialog(onDismissRequest = { popup = null }, containerColor = p.surfaceStrong, text = { Column(Modifier.verticalScroll(rememberScrollState())) { DecryptedCard(r, retry = { pasteReply(retryText) }) } }, confirmButton = { TextButton(onClick = { popup = null }) { Text("OK", color = p.teal) } })
     }
     if (confirmClear) AlertDialog(
         onDismissRequest = { confirmClear = false }, containerColor = p.surfaceStrong,
@@ -292,7 +321,7 @@ fun ChatScreen(threadId: String, onClose: () -> Unit, onInfo: () -> Unit, note: 
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Bubble(m: ChatMessage, group: Boolean, @Suppress("UNUSED_PARAMETER") clock: Int, onLong: () -> Unit) {
+private fun Bubble(m: ChatMessage, group: Boolean, @Suppress("UNUSED_PARAMETER") clock: Long, onLong: () -> Unit) {
     val p = P
     val shape = if (m.outgoing) RoundedCornerShape(20.dp, 20.dp, 5.dp, 20.dp) else RoundedCornerShape(20.dp, 20.dp, 20.dp, 5.dp)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (m.outgoing) Arrangement.End else Arrangement.Start) {

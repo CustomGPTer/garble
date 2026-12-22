@@ -54,6 +54,41 @@ object FileCodec {
     private fun decodeMeta(b: ByteArray): Meta = DataInputStream(ByteArrayInputStream(b)).use { i -> Meta(i.readUTF(), i.readLong(), i.readUTF(), i.readLong(), i.readInt(), i.readBoolean()) }
 
     private fun readFully(input: InputStream, n: Int): ByteArray { val b = ByteArray(n); var o = 0; while (o < n) { val r = input.read(b, o, n - o); if (r < 0) throw EOFException(); o += r }; return b }
+    /** Legacy files have no magic string. Verify the entire container structure before
+     * choosing a UI. The normal open path still authenticates each part. */
+    fun looksLikeContainer(input: InputStream): Boolean {
+        val stream = DataInputStream(input)
+        fun skipExact(count: Int) {
+            var left = count
+            val buf = ByteArray(minOf(count, 32768))
+            while (left > 0) {
+                val n = stream.read(buf, 0, minOf(left, buf.size))
+                if (n <= 0) throw EOFException()
+                left -= n
+            }
+        }
+        try {
+            if (stream.read() != V_FILE.toInt()) return false
+            skipExact(24 + GarbleCodec.HEADER)
+            val meta = stream.readInt()
+            if (meta !in 16..1_000_000) return false
+            skipExact(meta)
+            var total = 0L
+            var next = stream.read()
+            while (next >= 0) {
+                val size = (next shl 24) or (stream.readUnsignedByte() shl 16) or stream.readUnsignedShort()
+                if (size !in XChaCha.TAG..CHUNK + XChaCha.TAG) return false
+                total += size - XChaCha.TAG
+                if (total > MAX_BYTES) return false
+                skipExact(size)
+                next = stream.read()
+                if (next < 0) return true
+                if (size != CHUNK + XChaCha.TAG) return false
+            }
+            return false
+        } catch (_: EOFException) { return false }
+    }
+
     private fun fill(input: InputStream, buf: ByteArray): Int { var o = 0; while (o < buf.size) { val r = input.read(buf, o, buf.size - o); if (r < 0) break; o += r }; return o }
 
     /** Encrypts [input] for [c] into [out]. Returns the contact with its keys moved on and the message id. */
@@ -109,23 +144,25 @@ object FileCodec {
                 if (ml !in 16..1_000_000) return Result.Damaged
                 val sm = readFully(input, ml).also { idHash.update(it) }
                 val meta = decodeMeta(GarbleCodec.unpad(XChaCha.open(metaKey, nonce, sm, prefix)))
-                val out = output(c, meta) ?: return Result.Damaged
-                var i = 0L; var total = 0L
-                while (true) {
-                    val cl = readFully(input, 4).also { idHash.update(it) }.let { ByteBuffer.wrap(it).int }
-                    if (cl !in XChaCha.TAG..CHUNK + XChaCha.TAG) return Result.Damaged
-                    val sealed = readFully(input, cl).also { idHash.update(it) }
-                    val nonceI = chunkNonce(nonce, i)
-                    val clear = try { XChaCha.open(dataKey, nonceI, sealed, chunkAad(prefix, i, false)) } catch (_: XChaCha.AuthFailed) { null }
-                    if (clear != null) { out.write(clear); total += clear.size; i++; if (total > MAX_BYTES) return Result.Damaged; continue }
-                    val lastClear = XChaCha.open(dataKey, nonceI, sealed, chunkAad(prefix, i, true))
-                    out.write(lastClear); total += lastClear.size
-                    break
+                (output(c, meta) ?: return Result.Damaged).use { out ->
+                    var i = 0L; var total = 0L
+                    while (true) {
+                        val cl = readFully(input, 4).also { idHash.update(it) }.let { ByteBuffer.wrap(it).int }
+                        if (cl !in XChaCha.TAG..CHUNK + XChaCha.TAG) return Result.Damaged
+                        val sealed = readFully(input, cl).also { idHash.update(it) }
+                        val nonceI = chunkNonce(nonce, i)
+                        val clear = try { XChaCha.open(dataKey, nonceI, sealed, chunkAad(prefix, i, false)) } catch (_: XChaCha.AuthFailed) { null }
+                        if (clear != null) { out.write(clear); total += clear.size; i++; if (total > MAX_BYTES) return Result.Damaged; continue }
+                        val lastClear = XChaCha.open(dataKey, nonceI, sealed, chunkAad(prefix, i, true))
+                        out.write(lastClear); total += lastClear.size
+                        break
+                    }
+                    if (total > MAX_BYTES || input.read() != -1) return Result.Damaged
+                    out.flush()
+                    // The size in the details is only what the sending phone was told, and some apps don't say. The
+                    // numbered chunks and the sealed last-chunk mark already prove nothing is missing, so use the real size.
+                    return Result.Opened(c, meta.copy(size = total), c.copy(state = r.encode()), idHash.digest().copyOfRange(0, 12).joinToString("") { "%02x".format(it) })
                 }
-                out.flush()
-                // The size in the details is only what the sending phone was told, and some apps don't say. The
-                // numbered chunks and the sealed last-chunk mark already prove nothing is missing, so use the real size.
-                return Result.Opened(c, meta.copy(size = total), c.copy(state = r.encode()), idHash.digest().copyOfRange(0, 12).joinToString("") { "%02x".format(it) })
             } catch (_: Exception) { return Result.Damaged } finally { metaKey.fill(0); dataKey.fill(0) }
         }
         return Result.NotForYou

@@ -50,7 +50,7 @@ Found a security problem? See [SECURITY.md](SECURITY.md).
 
 ### Building it
 
-1. Install JDK 17 or newer and the Android SDK (platform 35, build-tools 35.0.0).
+1. Install JDK 17 or 21 and the Android SDK (platform 36, build-tools 35.0.0).
 2. Create `local.properties` with `sdk.dir=/path/to/Android/sdk`.
 3. Run `./gradlew testDebugUnitTest` for the tests (including published test vectors for X25519 and XChaCha20-Poly1305), and `./gradlew assembleDebug` to build.
 

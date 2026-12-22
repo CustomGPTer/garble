@@ -287,7 +287,7 @@ private fun Mismatch(onRetry: () -> Unit, onClose: () -> Unit) {
 /** Name, emoji and colour for a contact. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun Look(initialName: String, initialEmoji: String, initialColour: Int, button: String, onSave: (String, String, Int) -> Unit) {
+fun Look(initialName: String, initialEmoji: String, initialColour: Int, button: String, emptyName: String = "New contact", verified: Boolean = true, onSave: (String, String, Int) -> Unit) {
     val p = P
     var name by remember { mutableStateOf(initialName) }
     var emoji by remember { mutableStateOf(initialEmoji) }
@@ -295,9 +295,9 @@ fun Look(initialName: String, initialEmoji: String, initialColour: Int, button: 
     Spacer(Modifier.height(6.dp))
     Avatar(emoji, colour, 96.dp, ring = true)
     Spacer(Modifier.height(10.dp))
-    Text(name.ifBlank { "New contact" }, style = MaterialTheme.typography.headlineSmall)
+    Text(name.ifBlank { emptyName }, style = MaterialTheme.typography.headlineSmall)
     Spacer(Modifier.height(4.dp))
-    Pill("Verified in person", Icons.Rounded.Verified, colour = p.success)
+    if (verified) Pill("Verified in person", Icons.Rounded.Verified, colour = p.success)
     Spacer(Modifier.height(20.dp))
     OutlinedTextField(
         name, { if (it.length <= 40) name = it }, label = { Text("Name", fontFamily = Manrope) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
