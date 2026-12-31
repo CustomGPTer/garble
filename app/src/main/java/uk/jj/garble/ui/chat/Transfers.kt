@@ -4,6 +4,8 @@
 
 package uk.jj.garble.ui.chat
 
+import uk.jj.garble.R
+import uk.jj.garble.Str
 import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -70,7 +72,7 @@ internal fun rememberFileSaver(note: (String) -> Unit): (Decrypted.FileRead) -> 
         val result = pending
         if (result == null || uri == null) {
             pending = null
-            if (uri != null) note("Save interrupted. Open the attachment and try again.")
+            if (uri != null) note(Str.t(R.string.save_interrupted_open_the_attachment_and))
         } else scope.launch {
             val saved = withContext(Dispatchers.IO) {
                 runCatching {
@@ -92,23 +94,23 @@ internal fun rememberFileSaver(note: (String) -> Unit): (Decrypted.FileRead) -> 
             }
             pending = null
             note(when {
-                saved -> "File saved."
-                result.message.expired() -> "The file expired before saving finished."
-                else -> "Save failed. Check storage and tap Save to retry."
+                saved -> Str.t(R.string.file_saved)
+                result.message.expired() -> Str.t(R.string.the_file_expired_before_saving_finished)
+                else -> Str.t(R.string.save_failed_check_storage_and_tap)
             })
         }
     }
     return { result ->
         when {
-            pending != null -> note("A save is already in progress.")
-            result.message.expired() -> note("This file has expired.")
+            pending != null -> note(Str.t(R.string.a_save_is_already_in_progress))
+            result.message.expired() -> note(Str.t(R.string.this_file_has_expired))
             else -> {
                 pending = result
                 PickerHold.start()
                 runCatching { saver.launch(result.file.name) }.onFailure {
                     pending = null
                     PickerHold.end()
-                    note("Could not open the file picker. Tap Save to retry.")
+                    note(Str.t(R.string.could_not_open_the_file_picker))
                 }
             }
         }

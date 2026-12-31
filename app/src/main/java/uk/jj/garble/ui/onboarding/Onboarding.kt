@@ -4,6 +4,8 @@
 
 package uk.jj.garble.ui.onboarding
 
+import uk.jj.garble.R
+import uk.jj.garble.Str
 import android.app.Activity
 import android.os.Build
 import androidx.compose.animation.AnimatedContent
@@ -73,7 +75,10 @@ import uk.jj.garble.ui.components.Pill
 import uk.jj.garble.ui.components.PrimaryButton
 import uk.jj.garble.ui.components.SecondaryButton
 import uk.jj.garble.ui.components.StrengthMeter
+import uk.jj.garble.ui.crackTime
 import uk.jj.garble.ui.opening.GlyphLock
+import uk.jj.garble.ui.problem
+import uk.jj.garble.ui.shown
 import uk.jj.garble.ui.theme.AuroraBackground
 import uk.jj.garble.ui.theme.P
 
@@ -110,7 +115,7 @@ fun Welcome(notice: String?, onNext: () -> Unit) {
         GlyphLock(132.dp)
         Text("Garble", style = MaterialTheme.typography.displaySmall)
         Spacer(Modifier.height(6.dp))
-        Text("Send private messages through any app. Only the people you've paired with can read them.", style = MaterialTheme.typography.bodyLarge, color = p.muted, textAlign = TextAlign.Center)
+        Text(Str.t(R.string.send_private_messages_through_any_app), style = MaterialTheme.typography.bodyLarge, color = p.muted, textAlign = TextAlign.Center)
         if (notice != null) {
             Spacer(Modifier.height(16.dp))
             GlassCard(Modifier.fillMaxWidth()) {
@@ -121,9 +126,9 @@ fun Welcome(notice: String?, onNext: () -> Unit) {
             }
         }
         Spacer(Modifier.height(26.dp))
-        Feature(Icons.Rounded.Forum, "Encrypt anywhere", "WhatsApp, email, texts, socials. Anywhere you can paste, Garble works.")
-        Feature(Icons.Rounded.QrCode2, "Paired in person", "Scan each other's QR codes once. Only your two phones hold the key.")
-        Feature(Icons.Rounded.CloudOff, "Nothing leaves your phone", "No internet permission, no account, no servers, no tracking.")
+        Feature(Icons.Rounded.Forum, Str.t(R.string.encrypt_anywhere), Str.t(R.string.whatsapp_email_texts_socials_anywhere_you))
+        Feature(Icons.Rounded.QrCode2, Str.t(R.string.paired_in_person), Str.t(R.string.scan_each_others_qr_codes_once))
+        Feature(Icons.Rounded.CloudOff, Str.t(R.string.nothing_leaves_your_phone), Str.t(R.string.no_internet_permission_no_account_no))
         Spacer(Modifier.height(18.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Pill("XChaCha20-Poly1305", Icons.Rounded.Shield)
@@ -131,7 +136,7 @@ fun Welcome(notice: String?, onNext: () -> Unit) {
         }
         Spacer(Modifier.weight(1f, fill = true))
         Spacer(Modifier.height(28.dp))
-        PrimaryButton("Get started", onClick = onNext)
+        PrimaryButton(Str.t(R.string.get_started), onClick = onNext)
         Spacer(Modifier.height(20.dp))
     }
 }
@@ -172,7 +177,7 @@ fun CreatePassword(onCreated: () -> Unit) {
         scope.launch {
             val result = withContext(Dispatchers.Default) { runCatching { Garble.vault.create(chars) } }
             busy = false
-            result.onSuccess { pw = ""; confirm = ""; onCreated() }.onFailure { error = it.message ?: "Couldn't create the vault." }
+            result.onSuccess { pw = ""; confirm = ""; onCreated() }.onFailure { error = problem(it, R.string.couldnt_create_the_vault) }
         }
     }
 
@@ -184,27 +189,27 @@ fun CreatePassword(onCreated: () -> Unit) {
             Icon(Icons.Rounded.Key, null, tint = p.onAccent, modifier = Modifier.size(28.dp))
         }
         Spacer(Modifier.height(20.dp))
-        Text("Create your master password", style = MaterialTheme.typography.headlineMedium)
+        Text(Str.t(R.string.create_your_master_password), style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(8.dp))
-        Text("It locks Garble and everything in it. Use something long that only you know. A short sentence works well.", style = MaterialTheme.typography.bodyMedium)
+        Text(Str.t(R.string.it_locks_garble_and_everything_in), style = MaterialTheme.typography.bodyMedium)
         Spacer(Modifier.height(24.dp))
-        PasswordField(pw, { pw = it; error = null }, "Master password", imeAction = ImeAction.Next, onAction = { confirmFocus.requestFocus() }, enabled = !busy)
+        PasswordField(pw, { pw = it; error = null }, Str.t(R.string.master_password), imeAction = ImeAction.Next, onAction = { confirmFocus.requestFocus() }, enabled = !busy)
         Spacer(Modifier.height(12.dp))
-        StrengthMeter(if (pw.isEmpty()) -1 else strength.score, if (pw.isEmpty()) "At least ${Vault.MIN_PASSWORD} characters" else strength.label, if (pw.length >= Vault.MIN_PASSWORD) strength.crackTime else "")
+        StrengthMeter(if (pw.isEmpty()) -1 else strength.score, if (pw.isEmpty()) Str.f(R.string.at_least_characters, Vault.MIN_PASSWORD) else shown(strength.label), if (pw.length >= Vault.MIN_PASSWORD) crackTime(strength.crackTime) else "")
         Spacer(Modifier.height(16.dp))
-        PasswordField(confirm, { confirm = it; error = null }, "Type it again", onAction = { create() }, focusRequester = confirmFocus, isError = mismatch, enabled = !busy)
-        if (mismatch) Text("The passwords don't match yet.", style = MaterialTheme.typography.bodySmall, color = p.danger, modifier = Modifier.padding(top = 6.dp, start = 4.dp))
+        PasswordField(confirm, { confirm = it; error = null }, Str.t(R.string.type_it_again), onAction = { create() }, focusRequester = confirmFocus, isError = mismatch, enabled = !busy)
+        if (mismatch) Text(Str.t(R.string.the_passwords_dont_match_yet), style = MaterialTheme.typography.bodySmall, color = p.danger, modifier = Modifier.padding(top = 6.dp, start = 4.dp))
         if (error != null) Text(error!!, style = MaterialTheme.typography.bodySmall, color = p.danger, modifier = Modifier.padding(top = 6.dp, start = 4.dp))
         Spacer(Modifier.height(20.dp))
         GlassCard(Modifier.fillMaxWidth(), padding = 14.dp) {
             Row(verticalAlignment = Alignment.Top) {
                 Icon(Icons.Rounded.WarningAmber, null, tint = p.warn, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(10.dp))
-                Text("There is no reset. If you forget this password, nobody can open Garble, not even us. That's what keeps it private.", style = MaterialTheme.typography.bodySmall, color = p.text)
+                Text(Str.t(R.string.there_is_no_reset_if_you), style = MaterialTheme.typography.bodySmall, color = p.text)
             }
         }
         Spacer(Modifier.weight(1f, fill = true))
         Spacer(Modifier.height(24.dp))
-        PrimaryButton(if (busy) "Securing your vault…" else "Create vault", enabled = canCreate, busy = busy, onClick = { create() })
+        PrimaryButton(if (busy) Str.t(R.string.securing_your_vault) else Str.t(R.string.create_vault), enabled = canCreate, busy = busy, onClick = { create() })
         Spacer(Modifier.height(20.dp))
     }
 }
@@ -223,16 +228,16 @@ fun QuickUnlockOffer(onDone: () -> Unit) {
             Icon(Icons.Rounded.Fingerprint, null, tint = p.teal, modifier = Modifier.size(64.dp))
         }
         Spacer(Modifier.height(28.dp))
-        Text("Unlock faster?", style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
+        Text(Str.t(R.string.unlock_faster), style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
         Spacer(Modifier.height(10.dp))
-        Text("Use your fingerprint, face or your phone's own PIN instead of typing your master password every time. Your password still works too.", style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+        Text(Str.t(R.string.use_your_fingerprint_face_or_your), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
         if (error != null) { Spacer(Modifier.height(12.dp)); Text(error!!, style = MaterialTheme.typography.bodySmall, color = p.danger, textAlign = TextAlign.Center) }
         Spacer(Modifier.weight(1.3f))
-        PrimaryButton("Turn on quick unlock", icon = Icons.Rounded.Fingerprint) {
-            if (Build.VERSION.SDK_INT >= 30) QuickUnlock.enroll(activity, Garble.vault) { e -> if (e == null) onDone() else if (e != "Cancelled") error = e }
+        PrimaryButton(Str.t(R.string.turn_on_quick_unlock), icon = Icons.Rounded.Fingerprint) {
+            if (Build.VERSION.SDK_INT >= 30) QuickUnlock.enroll(activity, Garble.vault) { e -> if (e == null) onDone() else if (e != QuickUnlock.CANCELLED) error = e }
         }
         Spacer(Modifier.height(12.dp))
-        SecondaryButton("Not now", onClick = onDone)
+        SecondaryButton(Str.t(R.string.not_now), onClick = onDone)
         Spacer(Modifier.height(20.dp))
     }
 }

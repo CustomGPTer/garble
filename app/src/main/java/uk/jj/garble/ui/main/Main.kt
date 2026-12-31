@@ -4,6 +4,8 @@
 
 package uk.jj.garble.ui.main
 
+import uk.jj.garble.R
+import uk.jj.garble.Str
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -41,6 +43,7 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SouthEast
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -63,6 +66,7 @@ import uk.jj.garble.data.ContactBook
 import uk.jj.garble.ui.components.Avatar
 import uk.jj.garble.ui.contacts.ContactDetail
 import uk.jj.garble.ui.contacts.ContactRow
+import uk.jj.garble.ui.label
 import uk.jj.garble.ui.pair.PairScreen
 import uk.jj.garble.ui.groups.GroupInfo
 import uk.jj.garble.ui.groups.JoinGroup
@@ -118,23 +122,26 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import uk.jj.garble.ui.components.EmptyState
+import uk.jj.garble.ui.components.FitText
 import uk.jj.garble.ui.components.SecondaryButton
 import uk.jj.garble.ui.components.GlassCard
 import uk.jj.garble.ui.components.Pill
 import uk.jj.garble.ui.components.PrimaryButton
 import uk.jj.garble.ui.components.ScreenTitle
+import uk.jj.garble.ui.problem
 import uk.jj.garble.ui.settings.SettingsScreen
+import uk.jj.garble.ui.shown
 import uk.jj.garble.ui.theme.AuroraBackground
 import uk.jj.garble.ui.theme.Manrope
 import uk.jj.garble.ui.theme.Mono
 import uk.jj.garble.ui.theme.P
 
-enum class Tab(val label: String, val icon: ImageVector) {
-    CHATS("Chats", Icons.Rounded.Forum),
-    ENCRYPT("Encrypt", Icons.Rounded.Lock),
-    DECRYPT("Decrypt", Icons.Rounded.LockOpen),
-    CONTACTS("Contacts", Icons.Rounded.Group),
-    SETTINGS("Settings", Icons.Rounded.Settings),
+enum class Tab(val label: Int, val icon: ImageVector) {
+    CHATS(R.string.chats, Icons.Rounded.Forum),
+    ENCRYPT(R.string.tab_encrypt, Icons.Rounded.Lock),
+    DECRYPT(R.string.tab_decrypt, Icons.Rounded.LockOpen),
+    CONTACTS(R.string.tab_contacts, Icons.Rounded.Group),
+    SETTINGS(R.string.tab_settings, Icons.Rounded.Settings),
 }
 
 /** A full-screen page on top of the tabs. */
@@ -170,12 +177,12 @@ fun MainScreen(tab: Tab, onTab: (Tab) -> Unit, onLockNow: () -> Unit, onErased: 
             is Overlay.Pair -> PairScreen(
                 replace = o.replaceId?.let { ContactBook.get(it) },
                 onClose = { overlay = null },
-                onPaired = { c -> overlay = Overlay.Person(c.id); note("${c.name} is paired and verified.") },
+                onPaired = { c -> overlay = Overlay.Person(c.id); note(Str.f(R.string.is_paired_and_verified, c.name)) },
             )
             is Overlay.Person -> ContactDetail(o.id, onClose = { overlay = null }, onRepair = { c -> overlay = Overlay.Pair(c.id) }, onMessage = { c -> overlay = Overlay.Chat(c.id) })
             is Overlay.Chat -> ChatScreen(o.id, onClose = { overlay = null }, onInfo = { overlay = if (o.id.startsWith("g-")) Overlay.GroupInfo(o.id.removePrefix("g-")) else Overlay.Person(o.id) }, note = note)
             Overlay.NewGroup -> NewGroup(onClose = { overlay = null }, onOpen = { g -> overlay = Overlay.Chat(g.threadId) })
-            Overlay.JoinGroup -> JoinGroup(onClose = { overlay = null }, onJoined = { g -> overlay = Overlay.Chat(g.threadId); note("You joined ${g.name}.") })
+            Overlay.JoinGroup -> JoinGroup(onClose = { overlay = null }, onJoined = { g -> overlay = Overlay.Chat(g.threadId); note(Str.f(R.string.you_joined, g.name)) })
             is Overlay.GroupInfo -> GroupInfo(o.id, onClose = { overlay = Overlay.Chat("g-" + o.id) })
             null -> AuroraBackground(intensity = 0.7f) {
                 Scaffold(
@@ -208,7 +215,7 @@ fun MainScreen(tab: Tab, onTab: (Tab) -> Unit, onLockNow: () -> Unit, onErased: 
                         retry = { retryClip?.let { clipResult = runCatching { Messenger.receive(it) }.getOrDefault(Decrypted.StorageError) } })
                 }
             },
-            confirmButton = { androidx.compose.material3.TextButton(onClick = { clipResult = null }) { Text("Close", color = P.teal) } },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { clipResult = null }) { Text(Str.t(R.string.close), color = P.teal) } },
         )
     }
 }
@@ -224,10 +231,10 @@ private fun ClipBanner(visible: Boolean, onOpen: () -> Unit, onDismiss: () -> Un
             ) {
                 Icon(Icons.Rounded.ContentPasteGo, null, tint = p.onAccent); Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("Garble on your clipboard", style = MaterialTheme.typography.titleSmall, color = p.onAccent)
-                    Text("Tap to open it", style = MaterialTheme.typography.bodySmall, color = p.onAccent.copy(alpha = 0.75f))
+                    Text(Str.t(R.string.garble_on_your_clipboard), style = MaterialTheme.typography.titleSmall, color = p.onAccent)
+                    Text(Str.t(R.string.tap_to_open_it), style = MaterialTheme.typography.bodySmall, color = p.onAccent.copy(alpha = 0.75f))
                 }
-                IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, "Dismiss", tint = p.onAccent) }
+                IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, Str.t(R.string.dismiss), tint = p.onAccent) }
             }
         }
     }
@@ -245,7 +252,7 @@ fun GarbleBottomBar(tab: Tab, onTab: (Tab) -> Unit) {
                     selected = t == tab,
                     onClick = { onTab(t) },
                     icon = { Icon(t.icon, contentDescription = null) },
-                    label = { Text(t.label, fontFamily = Manrope, fontWeight = if (t == tab) FontWeight.ExtraBold else FontWeight.SemiBold, fontSize = 11.sp) },
+                    label = { FitText(Str.t(t.label), LocalTextStyle.current.copy(fontFamily = Manrope, fontWeight = if (t == tab) FontWeight.ExtraBold else FontWeight.SemiBold, fontSize = 11.sp)) },
                     colors = NavigationBarItemDefaults.colors(
                         selectedIconColor = p.teal, selectedTextColor = p.teal, indicatorColor = p.teal.copy(alpha = 0.16f),
                         unselectedIconColor = p.muted, unselectedTextColor = p.muted,
@@ -272,18 +279,18 @@ fun ChatsTab(onPair: () -> Unit, onOpen: (Peer) -> Unit) = TabPage {
     val groups by GroupBook.groups.collectAsState()
     val tick by Chats.changes.collectAsState()
     val peers = remember(contacts, groups) { Peer.all() }
-    ScreenTitle("Chats", "Your private conversations", trailing = if (peers.isEmpty()) null else ({ AddButton(onPair) }))
+    ScreenTitle(Str.t(R.string.chats), Str.t(R.string.your_private_conversations), trailing = if (peers.isEmpty()) null else ({ AddButton(onPair) }))
     if (ContactBook.unreadable || GroupBook.unreadable || Chats.unreadable) {
         Spacer(Modifier.height(12.dp))
         GlassCard(Modifier.fillMaxWidth()) {
-            Text("Some saved data couldn't be read", style = MaterialTheme.typography.titleSmall, color = P.danger)
-            Text("Garble has left it exactly as it was and won't save over it. Restoring a backup in Settings brings your contacts and chats back. Questions: hello@torusapps.com.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
+            Text(Str.t(R.string.some_saved_data_couldnt_be_read), style = MaterialTheme.typography.titleSmall, color = P.danger)
+            Text(Str.t(R.string.garble_has_left_it_exactly_as), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
         }
     }
     if (peers.isEmpty()) {
         Spacer(Modifier.height(56.dp))
-        EmptyState(Icons.Rounded.Forum, "No chats yet", "Pair with someone in person, then every message you swap through any app shows up here, readable only to the two of you.") {
-            PrimaryButton("Pair a contact", icon = Icons.Rounded.QrCodeScanner, modifier = Modifier.widthIn(max = 320.dp), onClick = onPair)
+        EmptyState(Icons.Rounded.Forum, Str.t(R.string.no_chats_yet), Str.t(R.string.pair_with_someone_in_person_then)) {
+            PrimaryButton(Str.t(R.string.pair_a_contact), icon = Icons.Rounded.QrCodeScanner, modifier = Modifier.widthIn(max = 320.dp), onClick = onPair)
         }
     } else {
         Spacer(Modifier.height(12.dp))
@@ -293,8 +300,8 @@ fun ChatsTab(onPair: () -> Unit, onOpen: (Peer) -> Unit) = TabPage {
         val current = expiryClock(previewExpiry)
         val withLast = remember(peers, tick, current) { peers.map { it to Chats.last(it.threadId) } }
         withLast.sortedByDescending { (_, m) -> m?.at ?: 0L }.forEach { (c, m) ->
-            PeerRow(c, m?.let { (if (it.outgoing) "You: " else if (it.sender.isNotBlank()) it.sender + ": " else "") + (if (it.fileName.isNotEmpty()) "📎 " + it.fileName else it.text.replace('\n', ' ')) + "  ·  " + timeOf(it.at) }
-                ?: if (c.practice) "Tap to practise" else "No messages yet. Say hello") { onOpen(c) }
+            PeerRow(c, m?.let { (if (it.outgoing) Str.t(R.string.you_colon) else if (it.sender.isNotBlank()) it.sender + ": " else "") + (if (it.fileName.isNotEmpty()) "📎 " + it.fileName else it.shown(c).replace('\n', ' ')) + "  ·  " + timeOf(it.at) }
+                ?: if (c.practice) Str.t(R.string.tap_to_practise) else Str.t(R.string.no_messages_yet_say_hello)) { onOpen(c) }
             Spacer(Modifier.height(10.dp))
         }
     }
@@ -309,10 +316,10 @@ fun PeerRow(c: Peer, subtitle: String, onClick: () -> Unit) {
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(c.name, style = MaterialTheme.typography.titleMedium, maxLines = 1)
-                    if (c.verified) { Spacer(Modifier.width(6.dp)); Icon(Icons.Rounded.Verified, "Verified", tint = p.success, modifier = Modifier.size(16.dp)) }
-                    if (c.isGroup) { Spacer(Modifier.width(6.dp)); Icon(Icons.Rounded.Groups, "Group", tint = p.violet, modifier = Modifier.size(17.dp)) }
-                    if (c.practice) { Spacer(Modifier.width(6.dp)); Icon(Icons.Rounded.School, "Practice", tint = p.warn, modifier = Modifier.size(16.dp)) }
+                    Text(c.label, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                    if (c.verified) { Spacer(Modifier.width(6.dp)); Icon(Icons.Rounded.Verified, Str.t(R.string.verified), tint = p.success, modifier = Modifier.size(16.dp)) }
+                    if (c.isGroup) { Spacer(Modifier.width(6.dp)); Icon(Icons.Rounded.Groups, Str.t(R.string.group_word), tint = p.violet, modifier = Modifier.size(17.dp)) }
+                    if (c.practice) { Spacer(Modifier.width(6.dp)); Icon(Icons.Rounded.School, Str.t(R.string.practice_word), tint = p.warn, modifier = Modifier.size(16.dp)) }
                 }
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 2.dp), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
@@ -324,7 +331,7 @@ fun PeerRow(c: Peer, subtitle: String, onClick: () -> Unit) {
 private fun AddButton(onClick: () -> Unit) {
     val p = P
     IconButton(onClick = onClick, modifier = Modifier.size(46.dp).clip(RoundedCornerShape(15.dp)).background(p.accent)) {
-        Icon(Icons.Rounded.Add, "Pair a contact", tint = p.onAccent)
+        Icon(Icons.Rounded.Add, Str.t(R.string.pair_a_contact), tint = p.onAccent)
     }
 }
 
@@ -341,59 +348,59 @@ fun EncryptTab(onPair: () -> Unit, onOpen: (Peer) -> Unit, note: (String) -> Uni
     var text by rememberSaveable { mutableStateOf("") }
     var made by remember { mutableStateOf<String?>(null) }
     var madeUntil by remember { mutableStateOf(0L) }
-    ScreenTitle("Encrypt", "Turn a message into garble")
+    ScreenTitle(Str.t(R.string.encrypt), Str.t(R.string.turn_a_message_into_garble))
     if (contacts.isEmpty()) {
         Spacer(Modifier.height(16.dp))
         GlassCard(Modifier.fillMaxWidth()) {
-            Text("HOW IT LOOKS", style = MaterialTheme.typography.labelSmall, color = p.faint)
+            Text(Str.t(R.string.how_it_looks), style = MaterialTheme.typography.labelSmall, color = p.faint)
             Spacer(Modifier.height(14.dp))
             Box(Modifier.clip(RoundedCornerShape(18.dp, 18.dp, 4.dp, 18.dp)).background(p.accent).padding(horizontal = 16.dp, vertical = 11.dp).align(Alignment.End)) {
-                Text("See you at 7 by the station?", style = MaterialTheme.typography.bodyLarge, color = p.onAccent)
+                Text(Str.t(R.string.example_message), style = MaterialTheme.typography.bodyLarge, color = p.onAccent)
             }
             Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.SouthEast, null, tint = p.teal, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(6.dp))
-                Text("Encrypted for one contact", style = MaterialTheme.typography.labelMedium, color = p.teal)
+                Text(Str.t(R.string.encrypted_for_one_contact), style = MaterialTheme.typography.labelMedium, color = p.teal)
             }
             Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if (p.dark) Color(0x33000000) else p.bgDeep).border(1.dp, p.border, RoundedCornerShape(14.dp)).padding(14.dp)) {
                 Text("gx1.AU8QvRk2LwZ7tNcYb0p_Hs4aGmE1dUfX9oJiTq3zW-VrKy6nBeLhC5xPfM8sQjD2tYwGcN0vHbR7kLuZ1aE4mS9…", fontFamily = Mono, fontSize = 13.sp, lineHeight = 19.sp, color = p.text)
             }
             Spacer(Modifier.height(10.dp))
-            Text("Paste that into WhatsApp, email, a text, anywhere. To everyone else it's just garble.", style = MaterialTheme.typography.bodySmall)
+            Text(Str.t(R.string.paste_that_into_whatsapp_email_a), style = MaterialTheme.typography.bodySmall)
         }
         Spacer(Modifier.height(36.dp))
-        EmptyState(Icons.AutoMirrored.Rounded.Send, "Pair a contact to start", "Messages are locked to a person, so you'll need at least one paired contact.") {
-            PrimaryButton("Pair a contact", icon = Icons.Rounded.QrCodeScanner, modifier = Modifier.widthIn(max = 320.dp), onClick = onPair)
+        EmptyState(Icons.AutoMirrored.Rounded.Send, Str.t(R.string.pair_a_contact_to_start), Str.t(R.string.messages_are_locked_to_a_person)) {
+            PrimaryButton(Str.t(R.string.pair_a_contact), icon = Icons.Rounded.QrCodeScanner, modifier = Modifier.widthIn(max = 320.dp), onClick = onPair)
         }
         return@TabPage
     }
     val target = contacts.firstOrNull { it.threadId == to } ?: contacts.firstOrNull().also { to = it?.threadId }
     Spacer(Modifier.height(14.dp))
-    Text("TO", style = MaterialTheme.typography.labelSmall, color = p.faint)
+    Text(Str.t(R.string.to_label), style = MaterialTheme.typography.labelSmall, color = p.faint)
     Spacer(Modifier.height(8.dp))
     RecipientPicker(contacts.sortedWith(compareBy({ it.isGroup }, { it.name.lowercase() })), to) { to = it.threadId; made = null }
     Spacer(Modifier.height(14.dp))
-    MessageField(text, { if (it.length <= 20_000) { text = it; made = null } }, "Write your message…", minLines = 4)
+    MessageField(text, { if (it.length <= 20_000) { text = it; made = null } }, Str.t(R.string.write_your_message), minLines = 4)
     Spacer(Modifier.height(10.dp))
     Row(verticalAlignment = Alignment.CenterVertically) {
         androidx.compose.material3.TextButton(onClick = { showOptions = !showOptions }) {
             Icon(Icons.Rounded.Tune, null, tint = p.teal, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(6.dp))
-            Text(options.summary() ?: "Options", color = if (options.summary() != null) p.warn else p.teal, style = MaterialTheme.typography.labelLarge)
+            Text(options.summary() ?: Str.t(R.string.options), color = if (options.summary() != null) p.warn else p.teal, style = MaterialTheme.typography.labelLarge)
         }
     }
     if (showOptions) { OptionsPanel(options) { options = it }; Spacer(Modifier.height(10.dp)) }
-    PrimaryButton("Encrypt for ${target?.let { if (it.isGroup) it.name else it.name.substringBefore(' ') } ?: ""}", icon = Icons.Rounded.Lock, enabled = text.isNotBlank() && target != null) {
+    PrimaryButton(Str.f(R.string.encrypt_for, target?.let { if (it.isGroup) it.name else it.label.substringBefore(' ') } ?: ""), icon = Icons.Rounded.Lock, enabled = text.isNotBlank() && target != null) {
         val t = target ?: return@PrimaryButton
         val until = options.deadline()
-        runCatching { Messenger.send(t.threadId, text.trim(), options.expiresInSec, options.readOnce, options.style) }.onSuccess { made = it; madeUntil = until; text = ""; Clip.copyGarble(context, it); note("Encrypted and copied. Paste it into any app.") }.onFailure { note(it.message ?: "Couldn't encrypt.") }
+        runCatching { Messenger.send(t.threadId, text.trim(), options.expiresInSec, options.readOnce, options.style) }.onSuccess { made = it; madeUntil = until; text = ""; Clip.copyGarble(context, it); note(Str.t(R.string.encrypted_and_copied_paste_it_into)) }.onFailure { note(problem(it, R.string.couldnt_encrypt)) }
     }
     made?.let { g -> target?.let { t ->
         Spacer(Modifier.height(16.dp))
-        GarbleResult(g, t, expiresAt = madeUntil, onCopied = { note("Garble copied.") }) {
-            androidx.compose.material3.TextButton(onClick = { onOpen(t) }, modifier = Modifier.fillMaxWidth()) { Text("Open the chat", color = p.teal, style = MaterialTheme.typography.labelLarge) }
+        GarbleResult(g, t, expiresAt = madeUntil, onCopied = { note(Str.t(R.string.garble_copied)) }) {
+            androidx.compose.material3.TextButton(onClick = { onOpen(t) }, modifier = Modifier.fillMaxWidth()) { Text(Str.t(R.string.open_the_chat), color = p.teal, style = MaterialTheme.typography.labelLarge) }
         }
     } }
     Spacer(Modifier.height(18.dp))
-    Text("Tip: in any app, type your message, select it and tap Garble in the menu. It turns into garble right there in the chat box.", style = MaterialTheme.typography.bodySmall)
+    Text(Str.t(R.string.tip_in_any_app_type_your), style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable
@@ -424,26 +431,26 @@ fun DecryptTab(onOpen: (Peer) -> Unit, note: (String) -> Unit) = TabPage {
         if (result is Decrypted.Read) text = ""
         retry = if (result == Decrypted.StorageError) ({ go(t) }) else null
     }
-    ScreenTitle("Decrypt", "Read garble from any app")
+    ScreenTitle(Str.t(R.string.decrypt), Str.t(R.string.read_garble_from_any_app))
     Spacer(Modifier.height(14.dp))
-    PrimaryButton("Paste and decrypt", icon = Icons.Rounded.ContentPasteGo) {
+    PrimaryButton(Str.t(R.string.paste_and_decrypt), icon = Icons.Rounded.ContentPasteGo) {
         val c = Clip.read(context)
-        if (c.isNullOrBlank()) note("The clipboard is empty. Copy the garble first.") else go(c)
+        if (c.isNullOrBlank()) note(Str.t(R.string.the_clipboard_is_empty_copy_the)) else go(c)
     }
     Spacer(Modifier.height(12.dp))
-    MessageField(text, { text = it; result = null }, "…or paste garble here", minLines = 3, mono = true)
-    if (text.isNotBlank()) { Spacer(Modifier.height(10.dp)); SecondaryButton("Decrypt", icon = Icons.Rounded.LockOpen) { go(text) } }
+    MessageField(text, { text = it; result = null }, Str.t(R.string.or_paste_garble_here), minLines = 3, mono = true)
+    if (text.isNotBlank()) { Spacer(Modifier.height(10.dp)); SecondaryButton(Str.t(R.string.decrypt), icon = Icons.Rounded.LockOpen) { go(text) } }
     Spacer(Modifier.height(10.dp))
-    SecondaryButton(if (opening) "Opening file…" else "Open a .garble file", icon = Icons.Rounded.FileOpen, enabled = !opening) { uk.jj.garble.security.PickerHold.start(); opener.launch(arrayOf("*/*")) }
-    result?.let { Spacer(Modifier.height(16.dp)); DecryptedCard(it, onOpenChat = onOpen, onCopy = { t -> Clip.copySecret(context, t); note("Copied. Garble will try to clear this copy in 30 seconds.") }, onSave = saveFile, retry = retry) }
+    SecondaryButton(if (opening) Str.t(R.string.opening_file) else Str.t(R.string.open_a_garble_file), icon = Icons.Rounded.FileOpen, enabled = !opening) { uk.jj.garble.security.PickerHold.start(); opener.launch(arrayOf("*/*")) }
+    result?.let { Spacer(Modifier.height(16.dp)); DecryptedCard(it, onOpenChat = onOpen, onCopy = { t -> Clip.copySecret(context, t); note(Str.t(R.string.copied_garble_will_try_to_clear)) }, onSave = saveFile, retry = retry) }
     Spacer(Modifier.height(26.dp))
-    Text("OTHER WAYS", style = MaterialTheme.typography.labelSmall, color = P.faint)
+    Text(Str.t(R.string.other_ways), style = MaterialTheme.typography.labelSmall, color = P.faint)
     Spacer(Modifier.height(10.dp))
-    Way(Icons.Rounded.TextFields, "Highlight it anywhere", "Select the garble in WhatsApp, Gmail or any app, then tap Garble in the menu. It opens on top, without leaving the chat.", 1)
+    Way(Icons.Rounded.TextFields, Str.t(R.string.highlight_it_anywhere), Str.t(R.string.select_the_garble_in_whatsapp_gmail), 1)
     Spacer(Modifier.height(12.dp))
-    Way(Icons.Rounded.Share, "Share it to Garble", "Use Share on a message and pick Garble.", 2)
+    Way(Icons.Rounded.Share, Str.t(R.string.share_it_to_garble), Str.t(R.string.use_share_on_a_message_and), 2)
     Spacer(Modifier.height(12.dp))
-    Way(Icons.Rounded.ContentPaste, "Just open Garble", "Copy the garble, open Garble and it's spotted straight away.", 3)
+    Way(Icons.Rounded.ContentPaste, Str.t(R.string.just_open_garble), Str.t(R.string.copy_the_garble_open_garble_and), 3)
 }
 
 @Composable
@@ -469,34 +476,34 @@ fun ContactsTab(onPair: () -> Unit, onOpen: (Contact) -> Unit, onOpenPeer: (Peer
     val p = P
     val contacts by ContactBook.contacts.collectAsState()
     val groups by GroupBook.groups.collectAsState()
-    ScreenTitle("Contacts", if (contacts.isEmpty()) "People you've paired with" else "${contacts.count { !it.id.startsWith(Peer.PRACTICE) }} paired", trailing = if (contacts.isEmpty()) null else ({ AddButton(onPair) }))
+    ScreenTitle(Str.t(R.string.contacts), if (contacts.isEmpty()) Str.t(R.string.people_youve_paired_with) else Str.f(R.string.count_paired, contacts.count { !it.id.startsWith(Peer.PRACTICE) }), trailing = if (contacts.isEmpty()) null else ({ AddButton(onPair) }))
     if (contacts.isEmpty() && groups.isEmpty()) {
         Spacer(Modifier.height(40.dp))
-        EmptyState(Icons.Rounded.QrCodeScanner, "Pair your first contact", "Meet up, open Garble on both phones and scan each other's QR codes. A six-word safety code confirms it's really them.") {
+        EmptyState(Icons.Rounded.QrCodeScanner, Str.t(R.string.pair_your_first_contact), Str.t(R.string.meet_up_open_garble_on_both)) {
             Column(Modifier.widthIn(max = 320.dp)) {
-                PrimaryButton("Pair a contact", icon = Icons.Rounded.QrCodeScanner, onClick = onPair)
+                PrimaryButton(Str.t(R.string.pair_a_contact), icon = Icons.Rounded.QrCodeScanner, onClick = onPair)
                 Spacer(Modifier.height(10.dp))
-                SecondaryButton("Try a practice chat", icon = Icons.Rounded.School) { onOpenPeer(Peer.of(Messenger.createPractice(Garble.store))) }
+                SecondaryButton(Str.t(R.string.try_a_practice_chat), icon = Icons.Rounded.School) { onOpenPeer(Peer.of(Messenger.createPractice(Garble.store))) }
             }
         }
         Spacer(Modifier.height(24.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
-            Pill("In person only", colour = p.violet)
-            Pill("Keys never leave your phone")
+            Pill(Str.t(R.string.in_person_only), colour = p.violet)
+            Pill(Str.t(R.string.keys_never_leave_your_phone))
         }
     } else {
         Spacer(Modifier.height(12.dp))
-        contacts.sortedBy { it.name.lowercase() }.forEach { c -> ContactRow(c, subtitle = if (c.id.startsWith(Peer.PRACTICE)) "Practice partner on this phone" else "Paired ${uk.jj.garble.ui.contacts.pairedDate(c.pairedAt)}", onClick = { onOpen(c) }); Spacer(Modifier.height(10.dp)) }
+        contacts.sortedBy { it.name.lowercase() }.forEach { c -> ContactRow(c, subtitle = if (c.id.startsWith(Peer.PRACTICE)) Str.t(R.string.practice_partner_on_this_phone) else Str.f(R.string.paired_date, uk.jj.garble.ui.contacts.pairedDate(c.pairedAt)), onClick = { onOpen(c) }); Spacer(Modifier.height(10.dp)) }
         if (groups.isNotEmpty()) {
-            Text("GROUPS", style = MaterialTheme.typography.labelSmall, color = p.faint, modifier = Modifier.padding(top = 14.dp, bottom = 8.dp, start = 6.dp))
-            groups.sortedBy { it.name.lowercase() }.forEach { g -> PeerRow(Peer.of(g), "Group · shared key") { onOpenPeer(Peer.of(g)) }; Spacer(Modifier.height(10.dp)) }
+            Text(Str.t(R.string.groups), style = MaterialTheme.typography.labelSmall, color = p.faint, modifier = Modifier.padding(top = 14.dp, bottom = 8.dp, start = 6.dp))
+            groups.sortedBy { it.name.lowercase() }.forEach { g -> PeerRow(Peer.of(g), Str.t(R.string.group_shared_key)) { onOpenPeer(Peer.of(g)) }; Spacer(Modifier.height(10.dp)) }
         }
         Spacer(Modifier.height(8.dp))
-        PrimaryButton("Pair a contact", icon = Icons.Rounded.QrCodeScanner, onClick = onPair)
+        PrimaryButton(Str.t(R.string.pair_a_contact), icon = Icons.Rounded.QrCodeScanner, onClick = onPair)
     }
     Spacer(Modifier.height(10.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        SecondaryButton("New group", icon = Icons.Rounded.GroupAdd, modifier = Modifier.weight(1f), onClick = onNewGroup)
-        SecondaryButton("Join a group", icon = Icons.Rounded.Groups, modifier = Modifier.weight(1f), onClick = onJoinGroup)
+        SecondaryButton(Str.t(R.string.new_group), icon = Icons.Rounded.GroupAdd, modifier = Modifier.weight(1f), onClick = onNewGroup)
+        SecondaryButton(Str.t(R.string.join_a_group), icon = Icons.Rounded.Groups, modifier = Modifier.weight(1f), onClick = onJoinGroup)
     }
 }

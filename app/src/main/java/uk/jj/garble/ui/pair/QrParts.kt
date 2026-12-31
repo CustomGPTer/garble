@@ -4,6 +4,8 @@
 
 package uk.jj.garble.ui.pair
 
+import uk.jj.garble.R
+import uk.jj.garble.Str
 import android.Manifest
 import android.content.pm.PackageManager
 import android.util.Size as AndroidSize
@@ -96,7 +98,7 @@ fun GarbleQr(text: String, modifier: Modifier = Modifier) {
     val matrix = remember(text) { qrMatrix(text) }
     Box(
         modifier.aspectRatio(1f).clip(RoundedCornerShape(26.dp)).background(Color.White).padding(18.dp)
-            .semantics { contentDescription = "Your pairing QR code" },
+            .semantics { contentDescription = Str.t(R.string.your_pairing_qr_code) },
     ) {
         Canvas(Modifier.fillMaxSize()) {
             val n = matrix.width
@@ -151,14 +153,14 @@ fun QrScanner(modifier: Modifier = Modifier, onCode: (String) -> Unit) {
     LaunchedEffect(Unit) { if (!granted) launcher.launch(Manifest.permission.CAMERA) }
     Box(modifier.aspectRatio(1f).clip(RoundedCornerShape(26.dp)).background(Color(0xFF02050A)), contentAlignment = Alignment.Center) {
         if (granted && failure == null) {
-            CameraFeed(onCode) { failure = "Camera unavailable. Close other camera apps and try again." }
+            CameraFeed(onCode) { failure = Str.t(R.string.camera_unavailable_close_other_camera_apps) }
             ScanOverlay()
         } else Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Icon(Icons.Rounded.CameraAlt, null, tint = p.teal, modifier = Modifier.size(34.dp))
             Spacer(Modifier.height(10.dp))
-            Text(failure ?: if (asked) "Allow camera access to scan their code. Nothing is recorded or saved." else "Allow the camera to scan their code.", style = MaterialTheme.typography.bodyMedium, color = Color(0xFFB9C6DA), textAlign = TextAlign.Center)
+            Text(failure ?: if (asked) Str.t(R.string.allow_camera_access_to_scan_their) else Str.t(R.string.allow_the_camera_to_scan_their), style = MaterialTheme.typography.bodyMedium, color = Color(0xFFB9C6DA), textAlign = TextAlign.Center)
             Spacer(Modifier.height(12.dp))
-            PrimaryButton(if (granted) "Retry camera" else "Allow camera") {
+            PrimaryButton(if (granted) Str.t(R.string.retry_camera) else Str.t(R.string.allow_camera)) {
                 failure = null
                 granted = permitted()
                 if (!granted) launcher.launch(Manifest.permission.CAMERA)
@@ -166,8 +168,8 @@ fun QrScanner(modifier: Modifier = Modifier, onCode: (String) -> Unit) {
             if (asked && !granted) androidx.compose.material3.TextButton(onClick = {
                 runCatching {
                     context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + context.packageName)))
-                }.onFailure { failure = "Open Android Settings and allow Garble camera access." }
-            }) { Text("Open settings", color = Color.White) }
+                }.onFailure { failure = Str.t(R.string.open_android_settings_and_allow_garble) }
+            }) { Text(Str.t(R.string.open_settings), color = Color.White) }
         }
     }
 }

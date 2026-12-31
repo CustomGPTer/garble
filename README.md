@@ -32,6 +32,7 @@ Garble turns your message into garble that only the people you have paired with 
 - **Self-destruct and read once:** optional timers for messages that shouldn't linger.
 - **Files up to 100 MB:** turn any file into a .garble file and send it however you like.
 - **Works from any app:** select text and tap Garble in the menu, share to Garble, or use the quick settings tile.
+- **Eleven languages:** English, French, Spanish, German, Italian, Portuguese (Brazil), Russian, Turkish, Hindi, Indonesian and Simplified Chinese. It follows your phone, or pick one in Settings, under Appearance.
 
 ### Security on the phone
 

@@ -4,6 +4,8 @@
 
 package uk.jj.garble.ui.components
 
+import uk.jj.garble.R
+import uk.jj.garble.Str
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -16,6 +18,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -37,6 +40,7 @@ import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -74,8 +78,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import uk.jj.garble.ui.shownLocale
 import uk.jj.garble.ui.theme.Manrope
 import uk.jj.garble.ui.theme.P
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
+import java.util.Locale
 
 val CardShape = RoundedCornerShape(22.dp)
 val ButtonShape = RoundedCornerShape(18.dp)
@@ -93,6 +101,25 @@ fun GlassCard(modifier: Modifier = Modifier, padding: Dp = 18.dp, onClick: (() -
             .padding(padding),
         content = content,
     )
+}
+
+/**
+ * Words in a tight place: buttons, pills and the bottom bar. English is always drawn at its own size. A longer
+ * translation is drawn up to a fifth smaller, so it stays on one line, or at least keeps its longest word whole.
+ */
+@Composable
+fun FitText(text: String, style: TextStyle) {
+    if (shownLocale() == Locale.UK) { Text(text, style = style); return }
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints {
+        val width = constraints.maxWidth
+        val scale = remember(text, style, width) {
+            fun fits(s: Float, words: List<String>) = words.all { measurer.measure(it, style.copy(fontSize = style.fontSize * s), softWrap = false, maxLines = 1).size.width <= width }
+            val sizes = listOf(1f, 0.95f, 0.9f, 0.85f, 0.79f)
+            sizes.firstOrNull { fits(it, listOf(text)) } ?: sizes.firstOrNull { fits(it, text.split(' ')) } ?: 0.79f
+        }
+        Text(text, style = style.copy(fontSize = style.fontSize * scale), textAlign = TextAlign.Center)
+    }
 }
 
 /** Teal-to-cyan gradient button with a gentle press. */
@@ -117,7 +144,7 @@ fun PrimaryButton(text: String, modifier: Modifier = Modifier, enabled: Boolean 
         if (busy) CircularProgressIndicator(Modifier.size(22.dp), color = p.onAccent, strokeWidth = 2.5.dp)
         else Row(verticalAlignment = Alignment.CenterVertically) {
             if (icon != null) { Icon(icon, null, tint = p.onAccent, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(10.dp)) }
-            Text(text, style = MaterialTheme.typography.labelLarge, color = p.onAccent)
+            FitText(text, MaterialTheme.typography.labelLarge.copy(color = p.onAccent))
         }
     }
 }
@@ -140,7 +167,7 @@ fun SecondaryButton(text: String, modifier: Modifier = Modifier, enabled: Boolea
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (icon != null) { Icon(icon, null, tint = c.copy(alpha = if (enabled) 1f else 0.4f), modifier = Modifier.size(20.dp)); Spacer(Modifier.width(10.dp)) }
-            Text(text, style = MaterialTheme.typography.labelLarge, color = c.copy(alpha = if (enabled) 1f else 0.4f))
+            FitText(text, MaterialTheme.typography.labelLarge.copy(color = c.copy(alpha = if (enabled) 1f else 0.4f)))
         }
     }
 }
@@ -178,7 +205,7 @@ fun PasswordField(
             onGo = { onAction?.invoke() ?: focus.clearFocus() }
         ),
         trailingIcon = {
-            IconButton(onClick = { shown = !shown }, modifier = Modifier.semantics { contentDescription = if (shown) "Hide password" else "Show password" }) {
+            IconButton(onClick = { shown = !shown }, modifier = Modifier.semantics { contentDescription = if (shown) Str.t(R.string.hide_password) else Str.t(R.string.show_password) }) {
                 Icon(if (shown) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, null, tint = p.muted)
             }
         },
@@ -221,7 +248,7 @@ fun StrengthMeter(score: Int, label: String, detail: String, modifier: Modifier 
 /** Small capitalised section label. */
 @Composable
 fun SectionLabel(text: String, modifier: Modifier = Modifier) {
-    Text(text.uppercase(), style = MaterialTheme.typography.labelSmall, color = P.faint, modifier = modifier.padding(start = 6.dp, bottom = 8.dp, top = 22.dp))
+    Text(text.uppercase(shownLocale()), style = MaterialTheme.typography.labelSmall, color = P.faint, modifier = modifier.padding(start = 6.dp, bottom = 8.dp, top = 22.dp))
 }
 
 /** Settings row with icon tile, title, subtitle and optional trailing content. */
@@ -304,7 +331,7 @@ fun Pill(text: String, icon: ImageVector? = null, colour: Color? = null, modifie
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) { Icon(icon, null, tint = c, modifier = Modifier.size(14.dp)); Spacer(Modifier.width(6.dp)) }
-        Text(text, fontFamily = Manrope, fontWeight = FontWeight.Bold, fontSize = 12.sp, color = c)
+        FitText(text, LocalTextStyle.current.copy(fontFamily = Manrope, fontWeight = FontWeight.Bold, fontSize = 12.sp, color = c))
     }
 }
 

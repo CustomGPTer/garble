@@ -4,6 +4,8 @@
 
 package uk.jj.garble.ui.opening
 
+import uk.jj.garble.R
+import uk.jj.garble.Str
 import android.provider.Settings
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -51,6 +53,7 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.random.Random
+import uk.jj.garble.ui.theme.gap
 
 private const val SCRAMBLE = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz0123456789+/=:~#%&"
 private const val WORD_SCRAMBLE = "abcdeghknopqrsuvxyz0123456789"
@@ -102,7 +105,7 @@ fun OpeningScreen(onFinished: () -> Unit) {
         done()
     }
     AuroraBackground(Modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { done() }) {
-        OpeningCanvas(time = { time.value }, modifier = Modifier.fillMaxSize().semantics { contentDescription = "Garble. Private messages in any app." })
+        OpeningCanvas(time = { time.value }, modifier = Modifier.fillMaxSize().semantics { contentDescription = Str.t(R.string.garble_private_messages_in_any_app) })
     }
 }
 
@@ -113,8 +116,8 @@ fun OpeningCanvas(time: () -> Float, modifier: Modifier = Modifier, showFooter: 
     val measurer = rememberTextMeasurer(cacheSize = 256)
     val glyphStyle = TextStyle(fontFamily = Mono, fontWeight = FontWeight.Bold, fontSize = 12.sp)
     val wordStyle = TextStyle(fontFamily = Manrope, fontWeight = FontWeight.ExtraBold, fontSize = 54.sp, letterSpacing = (-1).sp)
-    val tagStyle = TextStyle(fontFamily = Manrope, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, letterSpacing = 0.2.sp)
-    val footStyle = TextStyle(fontFamily = Manrope, fontWeight = FontWeight.ExtraBold, fontSize = 11.sp, letterSpacing = 2.4.sp)
+    val tagStyle = TextStyle(fontFamily = Manrope, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, letterSpacing = gap(0.2f))
+    val footStyle = TextStyle(fontFamily = Manrope, fontWeight = FontWeight.ExtraBold, fontSize = 11.sp, letterSpacing = gap(2.4f))
     val cache = remember { HashMap<String, TextLayoutResult>() }
     fun m(text: String, style: TextStyle, key: String): TextLayoutResult = cache.getOrPut(key + text) { measurer.measure(text, style) }
     val unit = remember { padlockPoints() }
@@ -178,13 +181,13 @@ fun OpeningCanvas(time: () -> Float, modifier: Modifier = Modifier, showFooter: 
         // Tagline and footer
         val tagA = clamp01((t - 1300f) / 380f)
         if (tagA > 0f) {
-            val tag = m("Private messages. Any app.", tagStyle, "T")
+            val tag = m(Str.t(R.string.private_messages_any_app), tagStyle, "T")
             drawText(tag, color = p.muted.copy(alpha = tagA), topLeft = Offset((w - tag.size.width) / 2f, wordTop + letters[0].size.height + 6.dp.toPx() + (1 - tagA) * 8.dp.toPx()))
         }
         if (showFooter) {
             val footA = clamp01((t - 1400f) / 400f)
             if (footA > 0f) {
-                val foot = m("TORUS APPS  ·  PRIVACY BY DESIGN", footStyle, "F")
+                val foot = m(Str.t(R.string.torus_apps_footer), footStyle, "F")
                 drawText(foot, color = p.faint.copy(alpha = footA), topLeft = Offset((w - foot.size.width) / 2f, h - foot.size.height - 54.dp.toPx()))
             }
         }

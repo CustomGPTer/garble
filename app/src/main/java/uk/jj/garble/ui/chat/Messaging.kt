@@ -7,6 +7,7 @@ package uk.jj.garble.ui.chat
 import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
+import android.text.format.DateFormat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
@@ -71,6 +72,10 @@ import uk.jj.garble.crypto.Style
 import uk.jj.garble.data.Decrypted
 import uk.jj.garble.data.Peer
 import uk.jj.garble.ui.Clip
+import uk.jj.garble.ui.label
+import uk.jj.garble.ui.numberLocale
+import uk.jj.garble.ui.shown
+import uk.jj.garble.ui.shownLocale
 import uk.jj.garble.ui.components.Avatar
 import uk.jj.garble.ui.components.GlassCard
 import uk.jj.garble.ui.components.GarbleSwitch
@@ -84,20 +89,23 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import uk.jj.garble.R
+import uk.jj.garble.Str
 
 fun timeOf(ms: Long): String {
     val now = Calendar.getInstance(); val then = Calendar.getInstance().apply { timeInMillis = ms }
     val sameDay = now.get(Calendar.YEAR) == then.get(Calendar.YEAR) && now.get(Calendar.DAY_OF_YEAR) == then.get(Calendar.DAY_OF_YEAR)
-    return SimpleDateFormat(if (sameDay) "HH:mm" else "d MMM, HH:mm", Locale.UK).format(Date(ms))
+    val locale = shownLocale()
+    return SimpleDateFormat(if (locale == Locale.UK) (if (sameDay) "HH:mm" else "d MMM, HH:mm") else DateFormat.getBestDateTimePattern(locale, if (sameDay) "HHmm" else "dMMMHHmm"), locale).format(Date(ms))
 }
 
 fun leftOf(expiresAt: Long): String {
     val s = (expiresAt - System.currentTimeMillis()) / 1000
-    return when { s <= 0 -> "now"; s < 60 -> "${s}s"; s < 3600 -> "${s / 60}m"; s < 86_400 -> "${s / 3600}h"; else -> "${s / 86_400}d" }
+    return when { s <= 0 -> Str.t(R.string.left_now); s < 60 -> Str.f(R.string.left_seconds, s); s < 3600 -> Str.f(R.string.left_minutes, s / 60); s < 86_400 -> Str.f(R.string.left_hours, s / 3600); else -> Str.f(R.string.left_days, s / 86_400) }
 }
 
-/** Disappearing-message choices: label and seconds. */
-val TIMERS = listOf("Off" to 0, "1 min" to 60, "1 hour" to 3600, "1 day" to 86_400, "7 days" to 7 * 86_400)
+/** Disappearing-message choices: label (a text in strings.xml) and seconds. */
+val TIMERS = listOf(R.string.timer_off to 0, R.string.timer_1_min to 60, R.string.timer_1_hour to 3600, R.string.timer_1_day to 86_400, R.string.timer_7_days to 7 * 86_400)
 
 /** Options for the next message: disappear timer, read once and how the garble looks. */
 data class SendOptions(val expiresInSec: Int = 0, val readOnce: Boolean = false, val style: Style = Style.CODE) {
@@ -108,25 +116,25 @@ data class SendOptions(val expiresInSec: Int = 0, val readOnce: Boolean = false,
 fun OptionsPanel(o: SendOptions, onChange: (SendOptions) -> Unit) {
     val p = P
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(if (p.dark) p.surface else p.surfaceStrong).border(1.dp, p.border, RoundedCornerShape(18.dp)).padding(12.dp)) {
-        Text("DISAPPEARS AFTER", style = MaterialTheme.typography.labelSmall, color = p.faint)
+        Text(Str.t(R.string.disappears_after), style = MaterialTheme.typography.labelSmall, color = p.faint)
         Spacer(Modifier.height(8.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            TIMERS.forEach { (label, sec) -> Chip(label, o.expiresInSec == sec) { onChange(o.copy(expiresInSec = sec)) } }
+            TIMERS.forEach { (label, sec) -> Chip(Str.t(label), o.expiresInSec == sec) { onChange(o.copy(expiresInSec = sec)) } }
         }
         Spacer(Modifier.height(10.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Read once", style = MaterialTheme.typography.titleSmall)
-                Text("Shown once. Files can be saved while open.", style = MaterialTheme.typography.bodySmall)
+                Text(Str.t(R.string.read_once), style = MaterialTheme.typography.titleSmall)
+                Text(Str.t(R.string.shown_once_files_can_be_saved), style = MaterialTheme.typography.bodySmall)
             }
             GarbleSwitch(o.readOnce, onChange = { onChange(o.copy(readOnce = it)) })
         }
         Spacer(Modifier.height(8.dp))
-        Text("LOOKS LIKE", style = MaterialTheme.typography.labelSmall, color = p.faint)
+        Text(Str.t(R.string.looks_like), style = MaterialTheme.typography.labelSmall, color = p.faint)
         Spacer(Modifier.height(8.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Chip("Code  gx1.Qm9…", o.style == Style.CODE) { onChange(o.copy(style = Style.CODE)) }
-            Chip("Words  maple orbit…", o.style == Style.WORDS) { onChange(o.copy(style = Style.WORDS)) }
+            Chip(Str.t(R.string.chip_code_example), o.style == Style.CODE) { onChange(o.copy(style = Style.CODE)) }
+            Chip(Str.t(R.string.chip_words_example), o.style == Style.WORDS) { onChange(o.copy(style = Style.WORDS)) }
         }
     }
 }
@@ -142,9 +150,9 @@ fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
 
 /** Small summary of non-default options, shown on the options button. */
 fun SendOptions.summary(): String? = listOfNotNull(
-    TIMERS.firstOrNull { it.second == expiresInSec && it.second > 0 }?.first,
-    if (readOnce) "read once" else null,
-    if (style == Style.WORDS) "words" else null,
+    TIMERS.firstOrNull { it.second == expiresInSec && it.second > 0 }?.first?.let { Str.t(it) },
+    if (readOnce) Str.t(R.string.option_read_once) else null,
+    if (style == Style.WORDS) Str.t(R.string.option_words) else null,
 ).takeIf { it.isNotEmpty() }?.joinToString(" · ")
 
 /** Horizontal picker of contacts and groups to encrypt for. */
@@ -158,7 +166,7 @@ fun RecipientPicker(peers: List<Peer>, selected: String?, onSelect: (Peer) -> Un
                 Box(Modifier.size(62.dp).clip(CircleShape).border(if (sel) 3.dp else 0.dp, if (sel) p.teal else Color.Transparent, CircleShape).padding(if (sel) 5.dp else 4.dp)) {
                     Avatar(c.emoji, c.colour, 54.dp)
                 }
-                Text(if (c.isGroup) c.name else c.name.substringBefore(' '), style = MaterialTheme.typography.labelMedium, color = if (sel) p.teal else p.muted, modifier = Modifier.padding(top = 4.dp).width(66.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                Text(if (c.isGroup) c.name else c.label.substringBefore(' '), style = MaterialTheme.typography.labelMedium, color = if (sel) p.teal else p.muted, modifier = Modifier.padding(top = 4.dp).width(66.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
             }
         }
     }
@@ -185,7 +193,7 @@ fun MessageField(value: String, onChange: (String) -> Unit, placeholder: String,
 @Composable
 fun GarbleResult(garble: String, to: Peer, onCopied: () -> Unit, expiresAt: Long = 0L, extra: (@Composable () -> Unit)? = null) {
     if (expiresAt in 1..expiryClock(expiresAt)) {
-        Problem(Icons.Rounded.Timer, "Expired", "The message can no longer be shared.")
+        Problem(Icons.Rounded.Timer, Str.t(R.string.expired), Str.t(R.string.the_message_can_no_longer_be))
         return
     }
     val p = P
@@ -195,8 +203,8 @@ fun GarbleResult(garble: String, to: Peer, onCopied: () -> Unit, expiresAt: Long
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Avatar(to.emoji, to.colour, 34.dp); Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("Garble for ${to.name}", style = MaterialTheme.typography.titleSmall)
-                    Text(if (to.isGroup) "Everyone in ${to.name} can open this" else "Only ${to.name.substringBefore(' ')}'s phone can open this", style = MaterialTheme.typography.bodySmall)
+                    Text(Str.f(R.string.garble_for, to.label), style = MaterialTheme.typography.titleSmall)
+                    Text(if (to.isGroup) Str.f(R.string.everyone_in_can_open_this, to.label) else Str.f(R.string.only_s_phone_can_open_this, to.label.substringBefore(' ')), style = MaterialTheme.typography.bodySmall)
                 }
             }
             Spacer(Modifier.height(12.dp))
@@ -205,8 +213,8 @@ fun GarbleResult(garble: String, to: Peer, onCopied: () -> Unit, expiresAt: Long
             }
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                PrimaryButton("Copy", icon = Icons.Rounded.ContentCopy, modifier = Modifier.weight(1f)) { if (expiresAt !in 1..System.currentTimeMillis()) { Clip.copyGarble(context, garble); onCopied() } }
-                SecondaryButton("Share", icon = Icons.Rounded.Share, modifier = Modifier.weight(1f)) { if (expiresAt !in 1..System.currentTimeMillis()) Clip.share(context, garble) }
+                PrimaryButton(Str.t(R.string.copy), icon = Icons.Rounded.ContentCopy, modifier = Modifier.weight(1f)) { if (expiresAt !in 1..System.currentTimeMillis()) { Clip.copyGarble(context, garble); onCopied() } }
+                SecondaryButton(Str.t(R.string.share), icon = Icons.Rounded.Share, modifier = Modifier.weight(1f)) { if (expiresAt !in 1..System.currentTimeMillis()) Clip.share(context, garble) }
             }
             if (extra != null) { Spacer(Modifier.height(10.dp)); extra() }
         }
@@ -217,12 +225,12 @@ fun fileUri(c: Context, f: File) = FileProvider.getUriForFile(c, c.packageName +
 
 fun openWith(c: Context, f: File, mime: String) {
     val i = Intent(Intent.ACTION_VIEW).setDataAndType(fileUri(c, f), mime.ifBlank { "*/*" }).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-    runCatching { c.startActivity(Intent.createChooser(i, "Open with").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    runCatching { c.startActivity(Intent.createChooser(i, Str.t(R.string.open_with)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
 }
 
 fun shareFile(c: Context, f: File, mime: String = "application/octet-stream") {
     val i = Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, fileUri(c, f)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    c.startActivity(Intent.createChooser(i, "Send with…").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION))
+    c.startActivity(Intent.createChooser(i, Str.t(R.string.send_with)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION))
 }
 
 /** What a decrypt attempt found, as a card. */
@@ -242,25 +250,25 @@ fun DecryptedCard(result: Decrypted, onOpenChat: ((Peer) -> Unit)? = null, onCop
                 result.file.delete()
             }
         }
-        Problem(Icons.Rounded.Timer, "Expired", "This message has passed its disappearing timer.")
+        Problem(Icons.Rounded.Timer, Str.t(R.string.expired), Str.t(R.string.this_message_has_passed_its_disappearing))
         return
     }
     val p = P
     val context = LocalContext.current
     when (result) {
         is Decrypted.Read -> GlassCard(Modifier.fillMaxWidth()) {
-            Header(result.peer, (if (result.firstTime) "" else "Opened before · ") + timeOf(result.message.at), result.message.sender)
+            Header(result.peer, (if (result.firstTime) "" else Str.t(R.string.opened_before_dot)) + timeOf(result.message.at), result.message.sender)
             Spacer(Modifier.height(12.dp))
             Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp, 18.dp, 18.dp, 4.dp)).background(if (p.dark) p.surfaceStrong else p.bgDeep).padding(14.dp)) {
-                Text(result.message.text, style = MaterialTheme.typography.bodyLarge, color = p.text)
+                Text(result.message.shown(result.peer), style = MaterialTheme.typography.bodyLarge, color = p.text)
             }
-            if (result.message.readOnce) Note(Icons.Rounded.LockClock, "Read once: this isn't saved and can't be opened again.", p.warn)
-            else if (result.message.expiresAt > 0) Note(Icons.Rounded.Timer, "Disappears in ${leftOf(result.message.expiresAt)}", p.warn)
+            if (result.message.readOnce) Note(Icons.Rounded.LockClock, Str.t(R.string.read_once_this_isnt_saved_and), p.warn)
+            else if (result.message.expiresAt > 0) Note(Icons.Rounded.Timer, Str.f(R.string.disappears_in, leftOf(result.message.expiresAt)), p.warn)
             if (onOpenChat != null || onCopy != null) {
                 Spacer(Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (onOpenChat != null) PrimaryButton("Open chat", modifier = Modifier.weight(1f)) { onOpenChat(result.peer) }
-                    if (onCopy != null && !result.message.readOnce) SecondaryButton("Copy text", icon = Icons.Rounded.ContentCopy, modifier = Modifier.weight(1f)) { if (!result.message.expired()) onCopy(result.message.text) }
+                    if (onOpenChat != null) PrimaryButton(Str.t(R.string.open_chat), modifier = Modifier.weight(1f)) { onOpenChat(result.peer) }
+                    if (onCopy != null && !result.message.readOnce) SecondaryButton(Str.t(R.string.copy_text_card), icon = Icons.Rounded.ContentCopy, modifier = Modifier.weight(1f)) { if (!result.message.expired()) onCopy(result.message.shown(result.peer)) }
                 }
             }
         }
@@ -279,29 +287,33 @@ fun DecryptedCard(result: Decrypted, onOpenChat: ((Peer) -> Unit)? = null, onCop
                 Icon(Icons.Rounded.AttachFile, null, tint = p.teal); Spacer(Modifier.width(10.dp))
                 Column { Text(result.message.fileName, style = MaterialTheme.typography.titleSmall); Text(sizeOf(result.file.length()), style = MaterialTheme.typography.bodySmall) }
             }
-            if (result.message.expiresAt > 0) Note(Icons.Rounded.Timer, "Disappears in ${leftOf(result.message.expiresAt)}", p.warn)
-            if (result.message.readOnce) Note(Icons.Rounded.LockClock, "Read once: save it now if you need it. It can't be opened again.", p.warn)
+            if (result.message.expiresAt > 0) Note(Icons.Rounded.Timer, Str.f(R.string.disappears_in, leftOf(result.message.expiresAt)), p.warn)
+            if (result.message.readOnce) Note(Icons.Rounded.LockClock, Str.t(R.string.read_once_save_it_now_if), p.warn)
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (onSave != null) PrimaryButton("Save", icon = Icons.Rounded.Download, modifier = Modifier.weight(1f)) { if (!result.message.expired()) onSave(result) }
-                SecondaryButton("Open", icon = Icons.Rounded.OpenInNew, modifier = Modifier.weight(1f)) { if (!result.message.expired()) openWith(context, result.file, result.mime) }
+                if (onSave != null) PrimaryButton(Str.t(R.string.save_file), icon = Icons.Rounded.Download, modifier = Modifier.weight(1f)) { if (!result.message.expired()) onSave(result) }
+                SecondaryButton(Str.t(R.string.open_file), icon = Icons.Rounded.OpenInNew, modifier = Modifier.weight(1f)) { if (!result.message.expired()) openWith(context, result.file, result.mime) }
             }
         }
-        is Decrypted.Sent -> Problem(Icons.Rounded.History, "You sent this", result.message?.let { m -> "To ${result.peer.name}: " + (if (m.fileName.isNotEmpty()) "📎 ${m.fileName}" else "“${m.text}”") } ?: "To ${result.peer.name}. It isn't in your history, so it can't be shown again.")
-        is Decrypted.Blocked -> Problem(Icons.Rounded.Block, "From a blocked contact", "${result.peer.name} is blocked, so Garble didn't open it.", p.danger)
-        is Decrypted.Gone -> Problem(Icons.Rounded.LockClock, "Already opened", "This is from ${result.peer.name}, but it was opened before and its one-time key is gone. That's forward secrecy at work. Keep chat history on to re-read messages.")
-        is Decrypted.Expired -> Problem(Icons.Rounded.Timer, "This message has expired", "${result.peer.name} set it to disappear, and its time ran out before it was opened. Ask them to send it again.")
+        is Decrypted.Sent -> Problem(Icons.Rounded.History, Str.t(R.string.you_sent_this), result.message?.let { m -> Str.f(R.string.sent_to_text, result.peer.label, (if (m.fileName.isNotEmpty()) "📎 ${m.fileName}" else "“${m.text}”")) } ?: Str.f(R.string.to_it_isnt_in_your_history, result.peer.label))
+        is Decrypted.Blocked -> Problem(Icons.Rounded.Block, Str.t(R.string.from_a_blocked_contact), Str.f(R.string.is_blocked_so_garble_didnt_open, result.peer.label), p.danger)
+        is Decrypted.Gone -> Problem(Icons.Rounded.LockClock, Str.t(R.string.already_opened), Str.f(R.string.this_is_from_but_it_was, result.peer.label))
+        is Decrypted.Expired -> Problem(Icons.Rounded.Timer, Str.t(R.string.this_message_has_expired), Str.f(R.string.set_it_to_disappear_and_its, result.peer.label))
         Decrypted.StorageError -> Column {
-            Problem(Icons.Rounded.ErrorOutline, "Could not finish opening", "Keep the original. Check storage and file access, or restore unreadable history in Settings, then try again.", p.warn)
-            if (retry != null) { Spacer(Modifier.height(8.dp)); SecondaryButton("Retry", onClick = retry) }
+            Problem(Icons.Rounded.ErrorOutline, Str.t(R.string.could_not_finish_opening), Str.t(R.string.keep_the_original_check_storage_and), p.warn)
+            if (retry != null) { Spacer(Modifier.height(8.dp)); SecondaryButton(Str.t(R.string.retry), onClick = retry) }
         }
-        Decrypted.NotForYou -> Problem(Icons.Rounded.NoEncryption, "Not for you", "This garble wasn't made for any of your contacts or groups, so it can't be opened on this phone.")
-        Decrypted.Damaged -> Problem(Icons.Rounded.ErrorOutline, "Can't read this garble", "Part of it is missing or was changed. Ask them to send it again, copied in full.", p.danger)
-        Decrypted.NoGarble -> Problem(Icons.Rounded.ErrorOutline, "No garble found", "There's no Garble message in that text.")
+        Decrypted.NotForYou -> Problem(Icons.Rounded.NoEncryption, Str.t(R.string.not_for_you), Str.t(R.string.this_garble_wasnt_made_for_any))
+        Decrypted.Damaged -> Problem(Icons.Rounded.ErrorOutline, Str.t(R.string.cant_read_this_garble), Str.t(R.string.part_of_it_is_missing_or), p.danger)
+        Decrypted.NoGarble -> Problem(Icons.Rounded.ErrorOutline, Str.t(R.string.no_garble_found), Str.t(R.string.theres_no_garble_message_in_that))
     }
 }
 
-fun sizeOf(b: Long) = when { b < 1024 -> "$b bytes"; b < 1024 * 1024 -> "%.0f KB".format(b / 1024.0); else -> "%.1f MB".format(b / 1048576.0) }
+fun sizeOf(b: Long): String = when {
+    b < 1024 -> Str.q(R.plurals.size_bytes, b.toInt(), b)
+    b < 1024 * 1024 -> Str.f(R.string.size_kb, String.format(numberLocale(), "%.0f", b / 1024.0))
+    else -> Str.f(R.string.size_mb, String.format(numberLocale(), "%.1f", b / 1048576.0))
+}
 
 @Composable
 private fun Header(peer: Peer, sub: String, sender: String) {
@@ -310,7 +322,7 @@ private fun Header(peer: Peer, sub: String, sender: String) {
         Avatar(peer.emoji, peer.colour, 40.dp); Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(peer.name, style = MaterialTheme.typography.titleMedium)
+                Text(peer.label, style = MaterialTheme.typography.titleMedium)
                 if (peer.verified) { Spacer(Modifier.width(5.dp)); Icon(Icons.Rounded.Verified, null, tint = p.success, modifier = Modifier.size(15.dp)) }
                 if (peer.isGroup) { Spacer(Modifier.width(5.dp)); Icon(Icons.Rounded.Groups, null, tint = p.violet, modifier = Modifier.size(16.dp)) }
             }

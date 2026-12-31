@@ -4,6 +4,8 @@
 
 package uk.jj.garble.ui
 
+import uk.jj.garble.R
+import uk.jj.garble.Str
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
@@ -50,7 +52,7 @@ object Clip {
 
     fun share(c: Context, garble: String) {
         val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, garble)
-        c.startActivity(Intent.createChooser(send, "Send garble with…").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        c.startActivity(Intent.createChooser(send, Str.t(R.string.send_garble_with)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 }
 

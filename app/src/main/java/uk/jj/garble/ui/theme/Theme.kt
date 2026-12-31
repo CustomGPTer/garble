@@ -29,6 +29,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import uk.jj.garble.R
 import uk.jj.garble.security.Prefs
+import uk.jj.garble.ui.shownLocale
 
 val Manrope = FontFamily(
     Font(R.font.manrope_regular, FontWeight.Normal),
@@ -95,19 +96,22 @@ val LightPalette = Palette(
 val LocalPalette = staticCompositionLocalOf { DarkPalette }
 val P: Palette @Composable get() = LocalPalette.current
 
+/** Space between letters. None in Hindi, where it would pull joined letters apart. */
+internal fun gap(sp: Float) = if (shownLocale().language == "hi") 0.sp else sp.sp
+
 private fun type(p: Palette) = Typography(
-    displaySmall = TextStyle(fontFamily = Manrope, fontWeight = FontWeight.ExtraBold, fontSize = 34.sp, letterSpacing = (-0.5).sp, color = p.text),
-    headlineMedium = TextStyle(fontFamily = Manrope, fontWeight = FontWeight.ExtraBold, fontSize = 28.sp, letterSpacing = (-0.4).sp, color = p.text),
-    headlineSmall = TextStyle(fontFamily = Manrope, fontWeight = FontWeight.Bold, fontSize = 22.sp, letterSpacing = (-0.2).sp, color = p.text),
+    displaySmall = TextStyle(fontFamily = Manrope, fontWeight = FontWeight.ExtraBold, fontSize = 34.sp, letterSpacing = gap(-0.5f), color = p.text),
+    headlineMedium = TextStyle(fontFamily = Manrope, fontWeight = FontWeight.ExtraBold, fontSize = 28.sp, letterSpacing = gap(-0.4f), color = p.text),
+    headlineSmall = TextStyle(fontFamily = Manrope, fontWeight = FontWeight.Bold, fontSize = 22.sp, letterSpacing = gap(-0.2f), color = p.text),
     titleLarge = TextStyle(fontFamily = Manrope, fontWeight = FontWeight.Bold, fontSize = 19.sp, color = p.text),
     titleMedium = TextStyle(fontFamily = Manrope, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = p.text),
     titleSmall = TextStyle(fontFamily = Manrope, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = p.text),
     bodyLarge = TextStyle(fontFamily = Manrope, fontWeight = FontWeight.Medium, fontSize = 16.sp, lineHeight = 23.sp, color = p.text),
     bodyMedium = TextStyle(fontFamily = Manrope, fontWeight = FontWeight.Medium, fontSize = 14.sp, lineHeight = 20.sp, color = p.muted),
     bodySmall = TextStyle(fontFamily = Manrope, fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 17.sp, color = p.muted),
-    labelLarge = TextStyle(fontFamily = Manrope, fontWeight = FontWeight.Bold, fontSize = 15.sp, letterSpacing = 0.1.sp),
-    labelMedium = TextStyle(fontFamily = Manrope, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, letterSpacing = 0.2.sp),
-    labelSmall = TextStyle(fontFamily = Manrope, fontWeight = FontWeight.Bold, fontSize = 11.sp, letterSpacing = 1.2.sp),
+    labelLarge = TextStyle(fontFamily = Manrope, fontWeight = FontWeight.Bold, fontSize = 15.sp, letterSpacing = gap(0.1f)),
+    labelMedium = TextStyle(fontFamily = Manrope, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, letterSpacing = gap(0.2f)),
+    labelSmall = TextStyle(fontFamily = Manrope, fontWeight = FontWeight.Bold, fontSize = 11.sp, letterSpacing = gap(1.2f)),
 )
 
 fun paletteFor(theme: Prefs.Theme) = when (theme) {

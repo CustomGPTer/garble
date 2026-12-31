@@ -4,6 +4,8 @@
 
 package uk.jj.garble.ui.lock
 
+import uk.jj.garble.R
+import uk.jj.garble.Str
 import android.app.Activity
 import android.os.Build
 import androidx.compose.foundation.layout.Column
@@ -50,8 +52,10 @@ import uk.jj.garble.ui.components.Pill
 import uk.jj.garble.ui.components.PrimaryButton
 import uk.jj.garble.ui.components.SecondaryButton
 import uk.jj.garble.ui.opening.GlyphLock
+import uk.jj.garble.ui.problem
 import uk.jj.garble.ui.theme.AuroraBackground
 import uk.jj.garble.ui.theme.P
+import uk.jj.garble.ui.waitProblem
 
 /**
  * Lock screen. The master password always works; quick unlock (fingerprint, face or phone PIN) is
@@ -88,10 +92,10 @@ fun LockScreen(onErased: (String) -> Unit, autoPrompt: Boolean = true) {
 
     fun unlock() {
         if (busy || wait > 0) return
-        if (pw.length < Vault.MIN_PASSWORD && !Garble.duressSet(context)) { message = "Passwords have at least ${Vault.MIN_PASSWORD} characters."; return }
+        if (pw.length < Vault.MIN_PASSWORD && !Garble.duressSet(context)) { message = Str.f(R.string.passwords_have_at_least_characters, Vault.MIN_PASSWORD); return }
         QuickUnlock.cancel()
         val chars = pw.toCharArray(); pw = ""
-        busy = true; message = "Checking…"
+        busy = true; message = Str.t(R.string.checking)
         scope.launch {
             val r = withContext(Dispatchers.Default) {
                 runCatching { Garble.unlockAny(context, chars) { Garble.eraseEverything(context) } }
@@ -99,9 +103,9 @@ fun LockScreen(onErased: (String) -> Unit, autoPrompt: Boolean = true) {
             busy = false
             r.onSuccess { o -> message = null; if (o == Garble.Outcome.WIPED) onErased("") }.onFailure { e ->
                 when (e) {
-                    is WrongTryGuard.Erased -> onErased(e.message ?: "Garble was erased.")
-                    is Vault.KeyLost -> { keyLost = true; message = "This phone can no longer read the key that protects Garble." }
-                    else -> message = e.message ?: "Incorrect password."
+                    is WrongTryGuard.Erased -> onErased(problem(e, R.string.garble_was_erased))
+                    is Vault.KeyLost -> { keyLost = true; message = Str.t(R.string.key_can_no_longer_be_read) }
+                    else -> message = problem(e, R.string.incorrect_password)
                 }
                 wait = runCatching { vault.guard().remaining() }.getOrDefault(0L)
             }
@@ -117,23 +121,23 @@ fun LockScreen(onErased: (String) -> Unit, autoPrompt: Boolean = true) {
             GlyphLock(150.dp)
             Text("Garble", style = MaterialTheme.typography.displaySmall)
             Spacer(Modifier.height(4.dp))
-            Text("Locked", style = MaterialTheme.typography.titleMedium, color = p.teal)
+            Text(Str.t(R.string.locked_state), style = MaterialTheme.typography.titleMedium, color = p.teal)
             Spacer(Modifier.height(30.dp))
-            PasswordField(pw, { pw = it; if (!busy) message = null }, "Master password", onAction = { unlock() }, enabled = !busy && wait == 0L)
-            val status = if (wait > 0) "Too many wrong passwords. Try again in ${WrongTryGuard.describe(wait)}." else message
+            PasswordField(pw, { pw = it; if (!busy) message = null }, Str.t(R.string.master_password), onAction = { unlock() }, enabled = !busy && wait == 0L)
+            val status = if (wait > 0) waitProblem(wait) else message
             Text(
                 status ?: " ", style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center,
-                color = if (status != null && status != "Checking…") p.danger else p.muted,
+                color = if (status != null && status != Str.t(R.string.checking)) p.danger else p.muted,
                 modifier = Modifier.padding(top = 10.dp, bottom = 14.dp),
             )
-            PrimaryButton(if (busy) "Unlocking…" else "Unlock", icon = Icons.Rounded.LockOpen, enabled = wait == 0L && pw.isNotEmpty(), busy = busy) { unlock() }
+            PrimaryButton(if (busy) Str.t(R.string.unlocking) else Str.t(R.string.unlock), icon = Icons.Rounded.LockOpen, enabled = wait == 0L && pw.isNotEmpty(), busy = busy) { unlock() }
             if (quick) {
                 Spacer(Modifier.height(12.dp))
-                SecondaryButton("Fingerprint, face or PIN", icon = Icons.Rounded.Fingerprint, enabled = wait == 0L && !busy) { quickUnlock() }
+                SecondaryButton(Str.t(R.string.fingerprint_face_or_pin), icon = Icons.Rounded.Fingerprint, enabled = wait == 0L && !busy) { quickUnlock() }
             }
             Spacer(Modifier.weight(1f, fill = true))
             Spacer(Modifier.height(28.dp))
-            Pill("Privacy by design", Icons.Rounded.Shield)
+            Pill(Str.t(R.string.privacy_by_design), Icons.Rounded.Shield)
             Spacer(Modifier.height(18.dp))
         }
     }
@@ -141,10 +145,10 @@ fun LockScreen(onErased: (String) -> Unit, autoPrompt: Boolean = true) {
     if (keyLost) {
         AlertDialog(
             onDismissRequest = { keyLost = false },
-            title = { Text("Garble can't be opened") },
-            text = { Text("The key that protects Garble can no longer be read on this phone (for example after a security reset), so no password can open it. You can start again with an empty Garble. Your contacts would need to be paired again.") },
-            confirmButton = { TextButton(onClick = { Garble.eraseEverything(context); keyLost = false; onErased("Garble was reset. Create a new master password to start again.") }) { Text("Start again", color = p.danger) } },
-            dismissButton = { TextButton(onClick = { keyLost = false }) { Text("Not now") } },
+            title = { Text(Str.t(R.string.garble_cant_be_opened)) },
+            text = { Text(Str.t(R.string.the_key_that_protects_garble_can)) },
+            confirmButton = { TextButton(onClick = { Garble.eraseEverything(context); keyLost = false; onErased(Str.t(R.string.garble_was_reset_create_a_new)) }) { Text(Str.t(R.string.start_again), color = p.danger) } },
+            dismissButton = { TextButton(onClick = { keyLost = false }) { Text(Str.t(R.string.not_now)) } },
             containerColor = p.surfaceStrong,
         )
     }

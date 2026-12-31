@@ -51,6 +51,7 @@ class GarbleApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        Str.init(this)
         Garble.init(this)
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) { handler.removeCallbacks(lockTask) }
@@ -79,6 +80,8 @@ class MainActivity : ComponentActivity() {
 
     private var theme by mutableStateOf(Prefs.Theme.DARK)
     private var open by mutableStateOf(false)
+
+    override fun attachBaseContext(base: Context) { super.attachBaseContext(base); Str.apply(this) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         Garble.init(this)

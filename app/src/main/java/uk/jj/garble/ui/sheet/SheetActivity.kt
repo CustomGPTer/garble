@@ -4,6 +4,8 @@
 
 package uk.jj.garble.ui.sheet
 
+import uk.jj.garble.R
+import uk.jj.garble.Str
 import android.app.Activity
 import android.content.Intent
 import android.os.Build
@@ -94,8 +96,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import uk.jj.garble.ui.components.PasswordField
 import uk.jj.garble.ui.components.PrimaryButton
 import uk.jj.garble.ui.components.SecondaryButton
+import uk.jj.garble.ui.problem
 import uk.jj.garble.ui.theme.GarbleTheme
 import uk.jj.garble.ui.theme.P
+import uk.jj.garble.ui.waitProblem
 
 /**
  * Garble on top of any app: from the text-selection menu ("Garble") or Share.
@@ -104,6 +108,8 @@ import uk.jj.garble.ui.theme.P
  * as it closes.
  */
 class SheetActivity : ComponentActivity() {
+    override fun attachBaseContext(base: android.content.Context) { super.attachBaseContext(base); Str.apply(this) }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         Garble.init(this)
         enableEdgeToEdge()
@@ -150,13 +156,13 @@ fun SheetContent(text: String, replaceable: Boolean, onReplace: (String) -> Unit
                 Box(Modifier.size(34.dp).clip(RoundedCornerShape(11.dp)).background(p.accent), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Lock, null, tint = p.onAccent, modifier = Modifier.size(18.dp)) }
                 Spacer(Modifier.width(10.dp))
                 Text("Garble", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                TextButton(onClick = onClose) { Text("Close", color = p.muted) }
+                TextButton(onClick = onClose) { Text(Str.t(R.string.close), color = p.muted) }
             }
             Spacer(Modifier.height(12.dp))
             when {
                 !Garble.vault.isSetUp -> {
-                    Text("Set up Garble first: create your master password and pair a contact.", style = MaterialTheme.typography.bodyMedium)
-                    Spacer(Modifier.height(16.dp)); PrimaryButton("Open Garble", icon = Icons.Rounded.OpenInNew, onClick = onOpenApp)
+                    Text(Str.t(R.string.set_up_garble_first_create_your), style = MaterialTheme.typography.bodyMedium)
+                    Spacer(Modifier.height(16.dp)); PrimaryButton(Str.t(R.string.open_garble), icon = Icons.Rounded.OpenInNew, onClick = onOpenApp)
                 }
                 !open -> CompactUnlock()
                 stream != null -> FilePart(stream, onOpenChat, onClose, onOpenApp)
@@ -175,9 +181,9 @@ private fun DecryptPart(text: String, onOpenChat: (String) -> Unit, onClose: () 
     val result = remember(text, tries) { runCatching { Messenger.receive(text) }.getOrElse { Decrypted.Damaged } }
     var copied by remember { mutableStateOf(false) }
     DecryptedCard(result, onOpenChat = { onOpenChat(it.threadId) }, onCopy = { t -> Clip.copySecret(context, t); copied = true }, retry = { tries++ })
-    if (copied) Text("Copied. Garble will try to clear this copy in 30 seconds.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+    if (copied) Text(Str.t(R.string.copied_garble_will_try_to_clear), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
     Spacer(Modifier.height(12.dp))
-    SecondaryButton("Done", onClick = onClose)
+    SecondaryButton(Str.t(R.string.done), onClick = onClose)
 }
 
 @Composable
@@ -193,28 +199,28 @@ private fun EncryptPart(text: String, replaceable: Boolean, onReplace: (String) 
     var options by remember { mutableStateOf(SendOptions(style = Garble.prefs.style)) }
     var showOptions by remember { mutableStateOf(false) }
     if (peers.isEmpty()) {
-        Text("Pair a contact first, then you can encrypt messages for them from any app.", style = MaterialTheme.typography.bodyMedium)
-        Spacer(Modifier.height(16.dp)); PrimaryButton("Open Garble", icon = Icons.Rounded.OpenInNew, onClick = onOpenApp); return
+        Text(Str.t(R.string.pair_a_contact_first_then_you), style = MaterialTheme.typography.bodyMedium)
+        Spacer(Modifier.height(16.dp)); PrimaryButton(Str.t(R.string.open_garble), icon = Icons.Rounded.OpenInNew, onClick = onOpenApp); return
     }
-    if (text.isBlank()) { Text("Select some text first, then choose Garble.", style = MaterialTheme.typography.bodyMedium); return }
+    if (text.isBlank()) { Text(Str.t(R.string.select_some_text_first_then_choose), style = MaterialTheme.typography.bodyMedium); return }
     val target = peers.firstOrNull { it.threadId == to } ?: peers.first()
     made?.let { g -> GarbleResult(g, target, expiresAt = madeUntil, onCopied = {}); return }
-    Text("ENCRYPT FOR", style = MaterialTheme.typography.labelSmall, color = p.faint)
+    Text(Str.t(R.string.encrypt_for_2), style = MaterialTheme.typography.labelSmall, color = p.faint)
     Spacer(Modifier.height(8.dp))
     RecipientPicker(peers, target.threadId) { to = it.threadId }
     Spacer(Modifier.height(12.dp))
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(if (p.dark) p.surface else p.surfaceStrong).border(1.dp, p.border, RoundedCornerShape(16.dp)).padding(14.dp)) {
         Text(text, style = MaterialTheme.typography.bodyLarge, color = p.text, maxLines = 5, overflow = TextOverflow.Ellipsis)
     }
-    TextButton(onClick = { showOptions = !showOptions }) { Text(options.summary() ?: "Options", color = if (options.summary() != null) p.warn else p.teal) }
+    TextButton(onClick = { showOptions = !showOptions }) { Text(options.summary() ?: Str.t(R.string.options), color = if (options.summary() != null) p.warn else p.teal) }
     if (showOptions) { OptionsPanel(options) { options = it }; Spacer(Modifier.height(8.dp)) }
     error?.let { Text(it, color = p.danger, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp)) }
     Spacer(Modifier.height(6.dp))
-    PrimaryButton(if (replaceable) "Encrypt and replace" else "Encrypt", icon = Icons.Rounded.Lock) {
+    PrimaryButton(if (replaceable) Str.t(R.string.encrypt_and_replace) else Str.t(R.string.encrypt), icon = Icons.Rounded.Lock) {
         val until = options.deadline()
-        runCatching { Messenger.send(target.threadId, text.trim(), options.expiresInSec, options.readOnce, options.style) }.onSuccess { g -> if (replaceable) onReplace(g) else { made = g; madeUntil = until } }.onFailure { error = it.message }
+        runCatching { Messenger.send(target.threadId, text.trim(), options.expiresInSec, options.readOnce, options.style) }.onSuccess { g -> if (replaceable) onReplace(g) else { made = g; madeUntil = until } }.onFailure { error = problem(it, R.string.couldnt_encrypt) }
     }
-    if (replaceable) Text("Your text is swapped for garble in the box you're typing in. Just press send.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+    if (replaceable) Text(Str.t(R.string.your_text_is_swapped_for_garble), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
 }
 
 /** A shared file: open it if it's a .garble file, otherwise encrypt it for a contact. */
@@ -244,7 +250,7 @@ private fun FilePart(uri: android.net.Uri, onOpenChat: (String) -> Unit, onClose
             }
         }
         if (container.isFailure) {
-            error = "Unable to read this file. Check access and try again."
+            error = Str.t(R.string.unable_to_read_this_file_check)
             return@LaunchedEffect
         }
         error = null
@@ -252,41 +258,41 @@ private fun FilePart(uri: android.net.Uri, onOpenChat: (String) -> Unit, onClose
         if (isGarble == true) result = readAttachment(context, uri)
     }
     if (isGarble == null) {
-        Text(error ?: "Checking file…", style = MaterialTheme.typography.bodyMedium)
-        if (error != null) SecondaryButton("Retry") { error = null; tries++ }
+        Text(error ?: Str.t(R.string.checking_file), style = MaterialTheme.typography.bodyMedium)
+        if (error != null) SecondaryButton(Str.t(R.string.retry)) { error = null; tries++ }
         return
     }
     if (isGarble == true) {
         val r = result
-        if (r == null) Text("Opening…", style = MaterialTheme.typography.bodyMedium) else {
+        if (r == null) Text(Str.t(R.string.opening), style = MaterialTheme.typography.bodyMedium) else {
             DecryptedCard(r, onOpenChat = { onOpenChat(it.threadId) }, onSave = saveFile, retry = { tries++ })
             status?.let { Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp)) }
             if (r == Decrypted.Damaged || r == Decrypted.NotForYou || r == Decrypted.StorageError) {
                 Spacer(Modifier.height(12.dp))
-                SecondaryButton("Encrypt as an ordinary file") { isGarble = false }
+                SecondaryButton(Str.t(R.string.encrypt_as_an_ordinary_file)) { isGarble = false }
             }
         }
-        Spacer(Modifier.height(12.dp)); SecondaryButton("Done", onClick = onClose)
+        Spacer(Modifier.height(12.dp)); SecondaryButton(Str.t(R.string.done), onClick = onClose)
         return
     }
     val contacts by ContactBook.contacts.collectAsState()
-    if (contacts.isEmpty()) { Text("Pair a contact first, then you can send them encrypted files.", style = MaterialTheme.typography.bodyMedium); Spacer(Modifier.height(16.dp)); PrimaryButton("Open Garble", icon = Icons.Rounded.OpenInNew, onClick = onOpenApp); return }
+    if (contacts.isEmpty()) { Text(Str.t(R.string.pair_a_contact_first_then_you_2), style = MaterialTheme.typography.bodyMedium); Spacer(Modifier.height(16.dp)); PrimaryButton(Str.t(R.string.open_garble), icon = Icons.Rounded.OpenInNew, onClick = onOpenApp); return }
     val peers = remember(contacts) { contacts.map { Peer.of(it) }.sortedBy { it.name.lowercase() } }
     var to by remember { mutableStateOf(peers.first().threadId) }
     val (name, size) = details ?: return
     made?.let { f ->
-        Text("Encrypted file ready", style = MaterialTheme.typography.titleMedium)
+        Text(Str.t(R.string.encrypted_file_ready), style = MaterialTheme.typography.titleMedium)
         Text("${f.name} · ${sizeOf(f.length())}", style = MaterialTheme.typography.bodySmall)
-        Spacer(Modifier.height(12.dp)); PrimaryButton("Send file", icon = Icons.Rounded.Lock) { shareFile(context, f) }
+        Spacer(Modifier.height(12.dp)); PrimaryButton(Str.t(R.string.send_file), icon = Icons.Rounded.Lock) { shareFile(context, f) }
         return
     }
-    Text("ENCRYPT FILE FOR", style = MaterialTheme.typography.labelSmall, color = p.faint)
+    Text(Str.t(R.string.encrypt_file_for), style = MaterialTheme.typography.labelSmall, color = p.faint)
     Spacer(Modifier.height(8.dp))
     RecipientPicker(peers, to) { if (!busy) to = it.threadId }
     Spacer(Modifier.height(10.dp))
     Text("📎 $name" + if (size > 0) " · ${sizeOf(size)}" else "", style = MaterialTheme.typography.bodyLarge, color = p.text)
     Spacer(Modifier.height(14.dp))
-    PrimaryButton("Encrypt file", icon = Icons.Rounded.Lock, busy = busy, enabled = size <= FileCodec.MAX_BYTES) {
+    PrimaryButton(Str.t(R.string.encrypt_file), icon = Icons.Rounded.Lock, busy = busy, enabled = size <= FileCodec.MAX_BYTES) {
         busy = true
         val target = to
         scope.launch {
@@ -304,10 +310,10 @@ private fun FilePart(uri: android.net.Uri, onOpenChat: (String) -> Unit, onClose
                 }
             }
             busy = false
-            r.onSuccess { made = it; error = null }.onFailure { error = it.message?.takeIf { m -> m.isNotBlank() } ?: "Couldn't encrypt that file. Try again." }
+            r.onSuccess { made = it; error = null }.onFailure { error = problem(it, R.string.couldnt_encrypt_that_file_try_again) }
         }
     }
-    if (size > FileCodec.MAX_BYTES) Text("Files can be up to 100 MB.", color = p.danger, style = MaterialTheme.typography.bodySmall)
+    if (size > FileCodec.MAX_BYTES) Text(Str.t(R.string.files_can_be_up_to_100_mb), color = p.danger, style = MaterialTheme.typography.bodySmall)
     error?.let { Text(it, color = p.danger, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp)) }
 }
 
@@ -334,24 +340,24 @@ private fun CompactUnlock() {
     }
     fun unlock() {
         val min = if (Garble.duressSet(context)) 4 else Vault.MIN_PASSWORD
-        if (busy || wait > 0 || pw.length < min) { if (pw.isNotEmpty() && pw.length < min) message = "Passwords have at least $min characters."; return }
+        if (busy || wait > 0 || pw.length < min) { if (pw.isNotEmpty() && pw.length < min) message = Str.f(R.string.passwords_have_at_least_characters, min); return }
         QuickUnlock.cancel()
-        val chars = pw.toCharArray(); pw = ""; busy = true; message = "Checking…"
+        val chars = pw.toCharArray(); pw = ""; busy = true; message = Str.t(R.string.checking)
         scope.launch {
             val r = withContext(Dispatchers.Default) { runCatching { Garble.unlockAny(context, chars) { Garble.eraseEverything(context) } } }
-            busy = false; r.onSuccess { o -> message = if (o == Garble.Outcome.WIPED) "Garble isn't set up on this phone." else null }.onFailure { message = it.message ?: "Incorrect password." }
+            busy = false; r.onSuccess { o -> message = if (o == Garble.Outcome.WIPED) Str.t(R.string.garble_isnt_set_up_on_this) else null }.onFailure { message = problem(it, R.string.incorrect_password) }
             wait = runCatching { vault.guard().remaining() }.getOrDefault(0L)
         }
     }
-    Text("Unlock to continue", style = MaterialTheme.typography.titleMedium)
+    Text(Str.t(R.string.unlock_to_continue), style = MaterialTheme.typography.titleMedium)
     Spacer(Modifier.height(10.dp))
-    PasswordField(pw, { pw = it }, "Master password", onAction = { unlock() }, enabled = !busy && wait == 0L)
-    val status = if (wait > 0) "Too many wrong passwords. Try again in ${WrongTryGuard.describe(wait)}." else message
-    if (status != null) Text(status, style = MaterialTheme.typography.bodySmall, color = if (status == "Checking…") p.muted else p.danger, modifier = Modifier.padding(top = 8.dp))
+    PasswordField(pw, { pw = it }, Str.t(R.string.master_password), onAction = { unlock() }, enabled = !busy && wait == 0L)
+    val status = if (wait > 0) waitProblem(wait) else message
+    if (status != null) Text(status, style = MaterialTheme.typography.bodySmall, color = if (status == Str.t(R.string.checking)) p.muted else p.danger, modifier = Modifier.padding(top = 8.dp))
     Spacer(Modifier.height(12.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        PrimaryButton("Unlock", icon = Icons.Rounded.LockOpen, enabled = pw.isNotEmpty() && wait == 0L, busy = busy, modifier = Modifier.weight(1f)) { unlock() }
-        if (quick) SecondaryButton("Quick", icon = Icons.Rounded.Fingerprint, enabled = !busy && wait == 0L, modifier = Modifier.weight(0.7f)) { quickUnlock() }
+        PrimaryButton(Str.t(R.string.unlock_sheet), icon = Icons.Rounded.LockOpen, enabled = pw.isNotEmpty() && wait == 0L, busy = busy, modifier = Modifier.weight(1f)) { unlock() }
+        if (quick) SecondaryButton(Str.t(R.string.quick_short), icon = Icons.Rounded.Fingerprint, enabled = !busy && wait == 0L, modifier = Modifier.weight(0.7f)) { quickUnlock() }
     }
 }
 

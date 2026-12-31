@@ -20,6 +20,8 @@ import java.io.File
 import java.nio.file.Files
 import java.security.KeyStore
 import java.security.MessageDigest
+import uk.jj.garble.R
+import uk.jj.garble.Str
 import uk.jj.garble.data.RecordStore
 import java.security.SecureRandom
 import javax.crypto.Cipher
@@ -27,6 +29,8 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import uk.jj.garble.ui.shown
+import uk.jj.garble.ui.waitProblem
 
 /**
  * Seal held in the phone's security chip (StrongBox where the phone has one). The key is only usable
@@ -130,6 +134,8 @@ object PickerHold {
  */
 object QuickUnlock {
     private const val ALIAS = "garble-quick-unlock-v1"
+    /** Given to onResult when the prompt was closed. A code, never shown. */
+    const val CANCELLED = "Cancelled"
     private const val AUTH = BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL
     @Volatile private var active: CancellationSignal? = null
     /** True while the fingerprint or PIN prompt is on screen, so leaving for the phone's PIN screen doesn't lock Garble mid-way. */
@@ -149,7 +155,7 @@ object QuickUnlock {
     @RequiresApi(30)
     fun enroll(activity: Activity, vault: Vault, onResult: (String?) -> Unit) {
         try {
-            require(available(activity)) { "Set up a fingerprint, face or screen lock on this phone first." }
+            require(available(activity)) { Str.t(R.string.set_up_a_screen_lock_first) }
             forget(activity)
             val key = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
                 init(KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
@@ -158,15 +164,15 @@ object QuickUnlock {
                     .setInvalidatedByBiometricEnrollment(true).build())
             }.generateKey()
             val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key) }
-            prompt(activity, "Turn on quick unlock", cipher) { c, error ->
-                if (c == null) { forget(activity); onResult(error ?: "Cancelled"); return@prompt }
+            prompt(activity, Str.t(R.string.turn_on_quick_unlock), cipher) { c, error ->
+                if (c == null) { forget(activity); onResult(error ?: CANCELLED); return@prompt }
                 try {
                     val clear = vault.key()
                     try { atomicWrite(saved(activity), c.iv + c.doFinal(clear)) } finally { clear.fill(0) }
                     onResult(null)
-                } catch (e: Exception) { forget(activity); onResult(e.message ?: "Unable to turn on quick unlock") }
+                } catch (e: Exception) { forget(activity); onResult(e.message?.let { shown(it) } ?: Str.t(R.string.unable_to_turn_on_quick_unlock)) }
             }
-        } catch (e: Exception) { onResult(e.message ?: "Quick unlock setup failed") }
+        } catch (e: Exception) { onResult(e.message ?: Str.t(R.string.quick_unlock_setup_failed)) }
     }
 
     @RequiresApi(30)
@@ -178,14 +184,14 @@ object QuickUnlock {
             Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, bytes.copyOfRange(0, 12))) } to bytes
         } catch (_: Exception) {
             forget(activity)
-            onResult("Quick unlock is no longer available (a new fingerprint or face may have been added, or the screen lock changed). Use your password, then turn it on again in Settings.")
+            onResult(Str.t(R.string.quick_unlock_is_no_longer_available))
             return
         }
-        prompt(activity, "Unlock Garble", cipher.first) { c, error ->
+        prompt(activity, Str.t(R.string.unlock_garble), cipher.first) { c, error ->
             if (c == null) { onResult(error); return@prompt }
             try { vault.unlockWith(c.doFinal(cipher.second.copyOfRange(12, cipher.second.size))); onResult(null) }
-            catch (e: WrongTryGuard.LockedOut) { onResult(e.message) }
-            catch (_: Exception) { onResult("Unable to unlock. Use your password.") }
+            catch (e: WrongTryGuard.LockedOut) { onResult(waitProblem(e.remainingMs)) }
+            catch (_: Exception) { onResult(Str.t(R.string.unable_to_unlock_use_your_password)) }
         }
     }
 
@@ -200,7 +206,7 @@ object QuickUnlock {
                 result(null, if (quiet) null else message.toString())
             }
         }
-        BiometricPrompt.Builder(activity).setTitle(title).setSubtitle("Fingerprint, face or your phone's PIN")
+        BiometricPrompt.Builder(activity).setTitle(title).setSubtitle(Str.t(R.string.fingerprint_face_or_phone_pin))
             .setAllowedAuthenticators(AUTH).setConfirmationRequired(false)
             .build().authenticate(BiometricPrompt.CryptoObject(cipher), signal, activity.mainExecutor, callback)
     }

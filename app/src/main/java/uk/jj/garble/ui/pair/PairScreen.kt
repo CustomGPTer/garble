@@ -4,6 +4,8 @@
 
 package uk.jj.garble.ui.pair
 
+import uk.jj.garble.R
+import uk.jj.garble.Str
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
@@ -75,10 +77,12 @@ import uk.jj.garble.data.ContactBook
 import uk.jj.garble.security.MyName
 import uk.jj.garble.ui.components.Avatar
 import uk.jj.garble.ui.components.AvatarColours
+import uk.jj.garble.ui.components.FitText
 import uk.jj.garble.ui.components.GlassCard
 import uk.jj.garble.ui.components.Pill
 import uk.jj.garble.ui.components.PrimaryButton
 import uk.jj.garble.ui.components.SecondaryButton
+import uk.jj.garble.ui.problem
 import uk.jj.garble.ui.theme.AuroraBackground
 import uk.jj.garble.ui.theme.Manrope
 import uk.jj.garble.ui.theme.Mono
@@ -107,10 +111,10 @@ fun PairScreen(replace: Contact? = null, onClose: () -> Unit, onPaired: (Contact
     BackHandler { when (step) { Step.CODES -> onClose(); Step.LOOK -> step = Step.CHECK; else -> step = Step.CODES } }
 
     fun scanned(text: String) {
-        val code = try { Pairing.decode(text) } catch (e: Pairing.BadCode) { scanError = e.message; return }
+        val code = try { Pairing.decode(text) } catch (e: Pairing.BadCode) { scanError = problem(e, R.string.t_scan_again); return }
         when {
-            code.publicKey.contentEquals(keys.publicKey) -> scanError = "That's your own code. Scan the code on their phone."
-            ContactBook.knows(code.publicKey) -> scanError = "You've already paired with that code."
+            code.publicKey.contentEquals(keys.publicKey) -> scanError = Str.t(R.string.thats_your_own_code_scan_the)
+            ContactBook.knows(code.publicKey) -> scanError = Str.t(R.string.youve_already_paired_with_that_code)
             else -> { haptics.performHapticFeedback(HapticFeedbackType.LongPress); scanError = null; theirs = code; step = Step.CHECK }
         }
     }
@@ -119,9 +123,9 @@ fun PairScreen(replace: Contact? = null, onClose: () -> Unit, onPaired: (Contact
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { if (step == Step.CODES) onClose() else step = if (step == Step.LOOK) Step.CHECK else Step.CODES }) {
-                    Icon(if (step == Step.CODES) Icons.Rounded.Close else Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = p.text)
+                    Icon(if (step == Step.CODES) Icons.Rounded.Close else Icons.AutoMirrored.Rounded.ArrowBack, Str.t(R.string.back), tint = p.text)
                 }
-                Text(if (replace != null) "Re-pair ${replace.name}" else "Pair a contact", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                Text(if (replace != null) Str.f(R.string.re_pair_2, replace.name) else Str.t(R.string.pair_a_contact), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                 StepDots(step.ordinal.coerceAtMost(2).let { if (step == Step.LOOK) 2 else it })
                 Spacer(Modifier.width(14.dp))
             }
@@ -135,7 +139,7 @@ fun PairScreen(replace: Contact? = null, onClose: () -> Unit, onPaired: (Contact
                             Step.LOOK -> theirs?.let { t ->
                                 Look(
                                     initialName = replace?.name ?: t.name, initialEmoji = replace?.emoji ?: Contact.EMOJIS.random(), initialColour = replace?.colour ?: (0 until AvatarColours.size).random(),
-                                    button = if (replace != null) "Save new keys" else "Save contact",
+                                    button = if (replace != null) Str.t(R.string.save_new_keys) else Str.t(R.string.save_contact),
                                 ) { name, emoji, colour ->
                                     val c = Contact(
                                         id = replace?.id ?: Contact.newId(), name = name, emoji = emoji, colour = colour,
@@ -145,7 +149,7 @@ fun PairScreen(replace: Contact? = null, onClose: () -> Unit, onPaired: (Contact
                                     runCatching { Pairing.rootKey(c.myPrivate, c.myPublic, c.theirPublic).fill(0) }.onSuccess {
                                         if (replace != null) ContactBook.update(c) else ContactBook.add(c)
                                         onPaired(c)
-                                    }.onFailure { scanError = it.message; step = Step.CODES }
+                                    }.onFailure { scanError = problem(it, R.string.t_scan_again); step = Step.CODES }
                                 }
                             }
                         }
@@ -171,7 +175,7 @@ private fun StepDots(active: Int) {
 private fun Toggle(showMine: Boolean, onChange: (Boolean) -> Unit) {
     val p = P
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(if (p.dark) p.surface else p.surfaceStrong).border(1.dp, p.border, RoundedCornerShape(16.dp)).padding(4.dp)) {
-        for ((mine, label, icon) in listOf(Triple(true, "Show my code", Icons.Rounded.QrCode2), Triple(false, "Scan theirs", Icons.Rounded.QrCodeScanner))) {
+        for ((mine, label, icon) in listOf(Triple(true, Str.t(R.string.show_my_code), Icons.Rounded.QrCode2), Triple(false, Str.t(R.string.scan_theirs), Icons.Rounded.QrCodeScanner))) {
             val sel = mine == showMine
             Row(
                 Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(if (sel) p.teal.copy(alpha = 0.18f) else androidx.compose.ui.graphics.Color.Transparent)
@@ -179,7 +183,7 @@ private fun Toggle(showMine: Boolean, onChange: (Boolean) -> Unit) {
                 horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(icon, null, tint = if (sel) p.teal else p.muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
-                Text(label, style = MaterialTheme.typography.labelLarge, color = if (sel) p.teal else p.muted)
+                FitText(label, MaterialTheme.typography.labelLarge.copy(color = if (sel) p.teal else p.muted))
             }
         }
     }
@@ -189,9 +193,9 @@ private fun Toggle(showMine: Boolean, onChange: (Boolean) -> Unit) {
 private fun Codes(showMine: Boolean, onToggle: (Boolean) -> Unit, myCode: String, myName: String, onEditName: () -> Unit, error: String?, onScan: (String) -> Unit) {
     val p = P
     Spacer(Modifier.height(6.dp))
-    Text("Meet up and swap codes", style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+    Text(Str.t(R.string.meet_up_and_swap_codes), style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
     Spacer(Modifier.height(6.dp))
-    Text("Each of you shows your code and scans the other's. It doesn't matter who goes first.", style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+    Text(Str.t(R.string.each_of_you_shows_your_code), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
     Spacer(Modifier.height(18.dp))
     Toggle(showMine, onToggle)
     Spacer(Modifier.height(18.dp))
@@ -199,21 +203,21 @@ private fun Codes(showMine: Boolean, onToggle: (Boolean) -> Unit, myCode: String
         GarbleQr(myCode, Modifier.fillMaxWidth(0.86f))
         Spacer(Modifier.height(14.dp))
         Row(Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onEditName).padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("They'll see you as ", style = MaterialTheme.typography.bodyMedium)
-            Text(myName.ifBlank { "no name" }, style = MaterialTheme.typography.titleSmall, color = if (myName.isBlank()) p.faint else p.text)
-            Spacer(Modifier.width(6.dp)); Icon(Icons.Rounded.Edit, "Change your name", tint = p.teal, modifier = Modifier.size(16.dp))
+            Text(Str.t(R.string.theyll_see_you_as), style = MaterialTheme.typography.bodyMedium)
+            Text(myName.ifBlank { Str.t(R.string.no_name) }, style = MaterialTheme.typography.titleSmall, color = if (myName.isBlank()) p.faint else p.text)
+            Spacer(Modifier.width(6.dp)); Icon(Icons.Rounded.Edit, Str.t(R.string.change_your_name), tint = p.teal, modifier = Modifier.size(16.dp))
         }
         Spacer(Modifier.height(14.dp))
-        SecondaryButton("Now scan their code", icon = Icons.Rounded.QrCodeScanner) { onToggle(false) }
+        SecondaryButton(Str.t(R.string.now_scan_their_code), icon = Icons.Rounded.QrCodeScanner) { onToggle(false) }
     } else {
         QrScanner(Modifier.fillMaxWidth(0.92f), onCode = onScan)
         Spacer(Modifier.height(14.dp))
-        Text(error ?: "Point the camera at the code on their phone.", style = MaterialTheme.typography.bodyMedium, color = if (error != null) p.danger else p.muted, textAlign = TextAlign.Center)
+        Text(error ?: Str.t(R.string.point_the_camera_at_the_code), style = MaterialTheme.typography.bodyMedium, color = if (error != null) p.danger else p.muted, textAlign = TextAlign.Center)
     }
     Spacer(Modifier.height(16.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Pill("Fresh key for this contact")
-        Pill("Nothing sent online", colour = p.violet)
+        Pill(Str.t(R.string.fresh_key_for_this_contact))
+        Pill(Str.t(R.string.nothing_sent_online), colour = p.violet)
     }
 }
 
@@ -224,27 +228,27 @@ private fun Check(myCode: String, words: List<String>, theirName: String, onMatc
     Spacer(Modifier.height(4.dp))
     Box(Modifier.size(56.dp).clip(CircleShape).background(p.success.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.CheckCircle, null, tint = p.success, modifier = Modifier.size(30.dp)) }
     Spacer(Modifier.height(12.dp))
-    Text(if (theirName.isNotBlank()) "Got $theirName's code" else "Got their code", style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+    Text(if (theirName.isNotBlank()) Str.f(R.string.got_s_code, theirName) else Str.t(R.string.got_their_code), style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
     Spacer(Modifier.height(6.dp))
-    Text("Now compare the safety code. Their phone shows six words too. They must be exactly the same, in the same order.", style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+    Text(Str.t(R.string.now_compare_the_safety_code_their), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
     Spacer(Modifier.height(18.dp))
     GlassCard(Modifier.fillMaxWidth(), padding = 16.dp) {
-        Text("SAFETY CODE", style = MaterialTheme.typography.labelSmall, color = p.faint)
+        Text(Str.t(R.string.safety_code_2), style = MaterialTheme.typography.labelSmall, color = p.faint)
         Spacer(Modifier.height(12.dp))
         SafetyWords(words)
     }
     Spacer(Modifier.height(18.dp))
-    PrimaryButton("The words match", icon = Icons.Rounded.Verified, onClick = onMatch)
+    PrimaryButton(Str.t(R.string.the_words_match), icon = Icons.Rounded.Verified, onClick = onMatch)
     Spacer(Modifier.height(10.dp))
-    SecondaryButton("They don't match", tint = p.danger, onClick = onNoMatch)
+    SecondaryButton(Str.t(R.string.they_dont_match), tint = p.danger, onClick = onNoMatch)
     Spacer(Modifier.height(22.dp))
     GlassCard(Modifier.fillMaxWidth(), padding = 14.dp) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             GarbleQr(myCode, Modifier.size(84.dp))
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Text("Haven't they scanned yours yet?", style = MaterialTheme.typography.titleSmall)
-                Text("They can scan this. Their words only appear once they have.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 2.dp))
+                Text(Str.t(R.string.havent_they_scanned_yours_yet), style = MaterialTheme.typography.titleSmall)
+                Text(Str.t(R.string.they_can_scan_this_their_words), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 2.dp))
             }
         }
     }
@@ -275,19 +279,19 @@ private fun Mismatch(onRetry: () -> Unit, onClose: () -> Unit) {
     Spacer(Modifier.height(36.dp))
     Box(Modifier.size(84.dp).clip(CircleShape).background(p.danger.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.GppBad, null, tint = p.danger, modifier = Modifier.size(44.dp)) }
     Spacer(Modifier.height(18.dp))
-    Text("Not paired", style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
+    Text(Str.t(R.string.not_paired), style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
     Spacer(Modifier.height(10.dp))
-    Text("Different words mean one of the codes wasn't the one on their phone, perhaps a screenshot or someone else's code. Nothing was saved.\n\nClose Garble's pairing on both phones and start again, scanning each other's screens directly.", style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+    Text(Str.t(R.string.different_words_mean_one_of_the), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
     Spacer(Modifier.height(28.dp))
-    PrimaryButton("Scan again", icon = Icons.Rounded.QrCodeScanner, onClick = onRetry)
+    PrimaryButton(Str.t(R.string.scan_again), icon = Icons.Rounded.QrCodeScanner, onClick = onRetry)
     Spacer(Modifier.height(10.dp))
-    SecondaryButton("Cancel", onClick = onClose)
+    SecondaryButton(Str.t(R.string.cancel), onClick = onClose)
 }
 
 /** Name, emoji and colour for a contact. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun Look(initialName: String, initialEmoji: String, initialColour: Int, button: String, emptyName: String = "New contact", verified: Boolean = true, onSave: (String, String, Int) -> Unit) {
+fun Look(initialName: String, initialEmoji: String, initialColour: Int, button: String, emptyName: String = Str.t(R.string.new_contact), verified: Boolean = true, onSave: (String, String, Int) -> Unit) {
     val p = P
     var name by remember { mutableStateOf(initialName) }
     var emoji by remember { mutableStateOf(initialEmoji) }
@@ -297,16 +301,16 @@ fun Look(initialName: String, initialEmoji: String, initialColour: Int, button: 
     Spacer(Modifier.height(10.dp))
     Text(name.ifBlank { emptyName }, style = MaterialTheme.typography.headlineSmall)
     Spacer(Modifier.height(4.dp))
-    if (verified) Pill("Verified in person", Icons.Rounded.Verified, colour = p.success)
+    if (verified) Pill(Str.t(R.string.verified_in_person), Icons.Rounded.Verified, colour = p.success)
     Spacer(Modifier.height(20.dp))
     OutlinedTextField(
-        name, { if (it.length <= 40) name = it }, label = { Text("Name", fontFamily = Manrope) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+        name, { if (it.length <= 40) name = it }, label = { Text(Str.t(R.string.name), fontFamily = Manrope) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
         textStyle = MaterialTheme.typography.bodyLarge.copy(color = p.text), shape = RoundedCornerShape(16.dp),
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
         colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = p.teal, unfocusedBorderColor = p.border, focusedLabelColor = p.teal, unfocusedLabelColor = p.muted, cursorColor = p.teal),
     )
     Spacer(Modifier.height(18.dp))
-    Text("COLOUR", style = MaterialTheme.typography.labelSmall, color = p.faint, modifier = Modifier.fillMaxWidth())
+    Text(Str.t(R.string.colour_caps), style = MaterialTheme.typography.labelSmall, color = p.faint, modifier = Modifier.fillMaxWidth())
     Spacer(Modifier.height(10.dp))
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         AvatarColours.indices.forEach { i ->
@@ -316,7 +320,7 @@ fun Look(initialName: String, initialEmoji: String, initialColour: Int, button: 
         }
     }
     Spacer(Modifier.height(18.dp))
-    Text("EMOJI", style = MaterialTheme.typography.labelSmall, color = p.faint, modifier = Modifier.fillMaxWidth())
+    Text(Str.t(R.string.emoji_caps), style = MaterialTheme.typography.labelSmall, color = p.faint, modifier = Modifier.fillMaxWidth())
     Spacer(Modifier.height(10.dp))
     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), maxItemsInEachRow = 8) {
         Contact.EMOJIS.forEach { e ->
@@ -332,7 +336,7 @@ fun Look(initialName: String, initialEmoji: String, initialColour: Int, button: 
 }
 
 @Composable
-fun NameDialog(current: String, title: String = "Your name", hint: String = "Shown to people when they scan your code. Leave blank to show nothing.", onDismiss: () -> Unit, onSave: (String) -> Unit) {
+fun NameDialog(current: String, title: String = Str.t(R.string.your_name), hint: String = Str.t(R.string.shown_to_people_when_they_scan), onDismiss: () -> Unit, onSave: (String) -> Unit) {
     val p = P
     var v by remember { mutableStateOf(current) }
     AlertDialog(
@@ -347,7 +351,7 @@ fun NameDialog(current: String, title: String = "Your name", hint: String = "Sho
                     colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = p.teal, unfocusedBorderColor = p.border, cursorColor = p.teal))
             }
         },
-        confirmButton = { TextButton(onClick = { onSave(v.trim()) }) { Text("Save", color = p.teal, style = MaterialTheme.typography.labelLarge) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = p.muted, style = MaterialTheme.typography.labelLarge) } },
+        confirmButton = { TextButton(onClick = { onSave(v.trim()) }) { Text(Str.t(R.string.save), color = p.teal, style = MaterialTheme.typography.labelLarge) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(Str.t(R.string.cancel), color = p.muted, style = MaterialTheme.typography.labelLarge) } },
     )
 }
